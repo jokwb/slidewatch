@@ -1,0 +1,17 @@
+{
+  "app": "timekeeper",
+  "version": 1,
+  "title": "Weekly team meeting",
+  "lines": [
+    { "label": "Welcome",          "type": "countdown", "duration": "2:00",  "start": "manual" },
+    { "label": "Round of updates", "type": "countdown", "duration": "10:00", "start": "auto" },
+    { "label": "Main topic",       "type": "countdown", "duration": "20:00", "start": "manual", "warn": "5:00", "critical": "1:00" },
+    { "label": "Q&A",              "type": "countdown", "duration": "5:00",  "start": "auto", "color": "#7FD1FF" },
+    { "label": "Open end",         "type": "timer",     "duration": "0:00",  "start": "manual" }
+  ],
+  "display": {
+    "style": "ring+digits",
+    "anchor": "top-right",
+    "font_size": 72
+  }
+}

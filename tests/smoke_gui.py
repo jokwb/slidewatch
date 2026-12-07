@@ -1,0 +1,121 @@
+"""End-to-end smoke test: starts the real app, drives it through its
+commands and exits non-zero on any error. Used by CI on a Windows runner.
+
+    python tests/smoke_gui.py [screenshot-folder]
+
+If Pillow is installed and a folder is given, screenshots are saved there.
+"""
+
+import os
+import sys
+import tempfile
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+# keep the user's real session untouched
+_home = tempfile.mkdtemp(prefix="timekeeper-smoke-")
+os.environ["APPDATA"] = _home
+os.environ["HOME"] = _home
+
+from timekeeper import winapi  # noqa: E402
+from timekeeper.console import App  # noqa: E402
+from timekeeper.overlay import TRANSPARENT_KEY  # noqa: E402
+
+errors = []
+shots_dir = sys.argv[1] if len(sys.argv) > 1 else None
+
+
+def shot(app, name):
+    """Save a screenshot and check the overlay really is see-through."""
+    if not shots_dir:
+        return
+    try:
+        from PIL import ImageGrab
+    except ImportError:
+        return
+    app.root.update()
+    os.makedirs(shots_dir, exist_ok=True)
+    img = ImageGrab.grab(all_screens=True)
+    img.save(os.path.join(shots_dir, name + ".png"))
+    if not app.overlay.shown:
+        return
+    win = app.overlay.win
+    box = (win.winfo_rootx(), win.winfo_rooty(),
+           win.winfo_rootx() + win.winfo_width(), win.winfo_rooty() + win.winfo_height())
+    crop = img.crop(box).convert("RGB")
+    pixels = list(crop.getdata())
+    key = tuple(int(TRANSPARENT_KEY[i:i + 2], 16) for i in (1, 3, 5))
+    leaked = sum(1 for p in pixels if p == key) / float(len(pixels) or 1)
+    print("%s: overlay %s, key-colored pixels %.1f%%, intended %s, tk %s" % (
+        name, box, leaked * 100, app.overlay.placed, win.geometry()))
+    mon = app.overlay.monitor()
+    d = app.config.display
+    if d.anchor == "top-right" and abs(box[2] - (mon.x + mon.width - d.margin_x)) > 2:
+        errors.append("%s: overlay is not in its corner: %s on %s" % (name, box, mon))
+    if app.overlay.transparent and leaked > 0.02:
+        errors.append("%s: overlay background is not transparent" % name)
+    if os.environ.get("SMOKE_PRINT_SHOTS"):
+        import base64
+        import io
+        margin = 60
+        region = img.crop((max(0, box[0] - margin), max(0, box[1] - margin),
+                           min(img.width, box[2] + margin), min(img.height, box[3] + margin)))
+        for label, picture in (("overlay", region), ("screen", img.resize(
+                (img.width // 2, img.height // 2)))):
+            buf = io.BytesIO()
+            picture.convert("RGB").save(buf, "PNG", optimize=True)
+            print("SHOT %s-%s %s" % (name, label, base64.b64encode(buf.getvalue()).decode()))
+
+
+def main():
+    example = os.path.join(os.path.dirname(HERE), "examples", "weekly-meeting.json")
+    app = App(example)
+    app.root.report_callback_exception = (
+        lambda *exc: errors.append("".join(traceback.format_exception(*exc))))
+    root = app.root
+    print("monitors:", winapi.list_monitors(root))
+    print("hotkey errors:", app.hotkey_errors)
+    print("overlay transparent:", app.overlay.transparent)
+
+    def step1():
+        app.do("start")
+        app.engine.add_time(-(app.engine.current.duration - 25))  # into the red zone
+
+    def step2():
+        shot(app, "1-critical")
+        app.do("next")
+        app.do("plus_minute")
+        app._set_display("style", "ring+digits")
+        app._set_display("click_through", True)
+
+    def step3():
+        shot(app, "2-ring")
+        app.engine.add_time(-(app.engine.current.duration + 120) + 2)  # just before zero
+
+    def step4():
+        shot(app, "3-overtime")
+        for cmd in ("toggle", "toggle", "previous", "reset", "minus_minute", "next",
+                    "show_hide", "show_hide", "click_through", "reset_all"):
+            app.do(cmd)
+        app.dirty = False
+        app.quit()
+
+    root.after(300, step1)
+    root.after(1500, step2)
+    root.after(2500, step3)
+    root.after(5000, step4)
+    root.after(20000, lambda: (errors.append("timeout"), root.destroy()))
+    app.run()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        errors.append(traceback.format_exc())
+    if errors:
+        print("\n".join(errors))
+        sys.exit(1)
+    print("smoke test passed")
