@@ -827,7 +827,7 @@ class App:
         self.engine.command(action, *args)
 
     def _on_engine_event(self, name, engine):
-        if name in ("warn", "critical", "end", "advance") and self.config.display.sound:
+        if name in ("warn", "critical", "end") and self.config.display.sound:
             sound.play(name, self.root)
         if name == "advance":
             line = engine.current
