@@ -45,9 +45,10 @@ def shot(app, name):
     box = (win.winfo_rootx(), win.winfo_rooty(),
            win.winfo_rootx() + win.winfo_width(), win.winfo_rooty() + win.winfo_height())
     crop = img.crop(box).convert("RGB")
-    pixels = list(crop.getdata())
+    total = crop.width * crop.height
     key = tuple(int(TRANSPARENT_KEY[i:i + 2], 16) for i in (1, 3, 5))
-    leaked = sum(1 for p in pixels if p == key) / float(len(pixels) or 1)
+    colors = crop.getcolors(maxcolors=total) or []
+    leaked = sum(n for n, c in colors if c == key) / float(total or 1)
     print("%s: overlay %s, key-colored pixels %.1f%%, intended %s, tk %s" % (
         name, box, leaked * 100, app.overlay.placed, win.geometry()))
     mon = app.overlay.monitor()
