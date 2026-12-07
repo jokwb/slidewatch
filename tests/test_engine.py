@@ -300,6 +300,25 @@ class BankTests(unittest.TestCase):
         eng.command("reset_all")
         self.assertAlmostEqual(eng.tick().bank, 0)
 
+    def test_use_bank_line_takes_savings(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 600), Line("B", COUNTDOWN, 300),
+                              Line("Discussion", COUNTDOWN, 600, use_bank=True)])
+        self.run_line(eng, clock, 480)               # 2:00 saved
+        self.assertEqual(eng.tick().length, 300)     # normal lines stay as planned
+        self.run_line(eng, clock, 270)               # another 0:30 saved
+        s = eng.tick()
+        self.assertEqual((s.index, s.length, s.text), (2, 750, "12:30"))
+        self.assertAlmostEqual(s.bank, 0)            # the bank went into the line
+
+    def test_use_bank_line_absorbs_deficit_down_to_minimum(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 300),
+                              Line("Discussion", COUNTDOWN, 600, use_bank=True)])
+        self.run_line(eng, clock, 422)               # 2:02 over -> cut 2:00 (5 s steps)
+        self.assertEqual(eng.tick().length, 480)
+        eng.command("reset_all")
+        self.run_line(eng, clock, 1200)              # 15 min over -> at most 50 %
+        self.assertEqual(eng.tick().length, 300)
+
     def test_reset_all_clears_bank(self):
         eng, clock, _ = make([Line("A", COUNTDOWN, 60), Line("B", COUNTDOWN, 120)])
         self.run_line(eng, clock, 90)

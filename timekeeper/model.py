@@ -78,6 +78,7 @@ class Line:
     warn: int = None               # overrides display.warn_at (seconds left)
     critical: int = None           # overrides display.critical_at (seconds left)
     slide: int = None              # PowerPoint slide number that starts this line
+    use_bank: bool = False         # takes the whole time bank when the line starts
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     @property
@@ -103,6 +104,8 @@ class Line:
             data["critical"] = format_mmss(self.critical)
         if self.slide:
             data["slide"] = self.slide
+        if self.use_bank:
+            data["use_bank"] = True
         return data
 
     @classmethod
@@ -134,6 +137,7 @@ class Line:
             warn=_opt_seconds(data.get("warn")),
             critical=_opt_seconds(data.get("critical")),
             slide=_opt_slide(data.get("slide")),
+            use_bank=bool(data.get("use_bank", False)),
         )
 
 
@@ -166,7 +170,7 @@ class Display:
     sound: bool = False
     show_when_stopped: bool = False  # keep showing the overlay while stopped
     show_end_time: bool = True     # info line: time left until the meeting's end time
-    show_bank: bool = True         # info line: time bank
+    show_bank: bool = False        # info line: time bank (off: keep the audience view calm)
 
     def to_json(self):
         data = asdict(self)

@@ -42,9 +42,11 @@ controls.
 - **Time bank:** each finished line is compared with its plan. Time saved goes
   in (+) and overruns go out (−). Overtime of the running line counts
   immediately, and so does starting the meeting late. By default the bank is
-  only shown, and **Use bank** gives it to the current line: savings make the
-  line longer, and a deficit makes it shorter. Optionally, deficits can shorten
-  the upcoming countdowns automatically.
+  only shown in the console, not on the overlay. **Use bank** gives it to the
+  current line: savings make the line longer, and a deficit makes it shorter.
+  A line with **Use the time bank** ticked, such as a closing discussion, takes
+  the bank automatically when it starts. Optionally, deficits can shorten the
+  upcoming countdowns automatically.
 - **PowerPoint slide triggers:** when a line is tied to a slide number, or a
   slide's speaker notes contain a tag such as `[timer: next]`, the timer follows
   the slideshow.
@@ -144,6 +146,12 @@ Set **Starts at** and **Ends at** in the Agenda tab (both optional, as `HH:MM`).
   ends early adds its unused time, and a line that overruns subtracts its
   overtime. If the meeting starts late, the bank starts negative. Without a
   start time, the planned start is the end time minus the agenda length.
+- Tick **Use the time bank** on a line, such as a closing discussion, and that
+  line takes the whole bank when it starts. Saved time makes it longer, and a
+  deficit makes it shorter, but never below the minimum share. In the agenda
+  list such lines are marked with `±` after their length.
+- The audience sees no bank information unless you turn on *Show the bank on
+  the overlay*. They only see the time, which already includes any adjustment.
 - In **Time & triggers → Time bank**, choose what happens to a deficit:
   - **Only show it** (default): nothing changes by itself. *Use bank* (button,
     menu or a hotkey you assign) adds the bank to the current line, or takes the
@@ -199,8 +207,8 @@ is optional. Missing keys use the defaults.
     { "label": "Updates",    "type": "countdown", "duration": "10:00", "start": "auto" },
     { "label": "Main topic", "type": "countdown", "duration": "20:00", "start": "manual",
       "warn": "5:00", "critical": "1:00", "color": "#7FD1FF" },
-    { "label": "Open end",   "type": "timer",     "duration": "0:00",  "start": "manual",
-      "slide": 14 }
+    { "label": "Discussion", "type": "countdown", "duration": "10:00", "start": "manual",
+      "use_bank": true, "slide": 14 }
   ],
   "display": {
     "style": "ring+digits",
@@ -229,7 +237,7 @@ is optional. Missing keys use the defaults.
     "sound": false,
     "show_when_stopped": false,
     "show_end_time": true,
-    "show_bank": true
+    "show_bank": false
   },
   "bank": { "mode": "show", "min_share": 0.5 },
   "triggers": { "powerpoint": true, "on_show_end": "keep" },
@@ -255,6 +263,7 @@ is optional. Missing keys use the defaults.
 | `start` | `manual`, or `auto` = starts when the previous line ends |
 | `color` | optional normal color of this line |
 | `slide` | optional PowerPoint slide number that starts this line |
+| `use_bank` | `true`: the line takes the whole time bank when it starts |
 | `start_time`, `end_time` | optional planned start and end of the meeting, `HH:MM` |
 | `bank.mode` | `show`, `shorten` or `next` (see Time bank) |
 | `bank.min_share` | the smallest share of a line's plan the automatic modes may leave (0–1) |

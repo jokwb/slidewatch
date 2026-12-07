@@ -364,6 +364,7 @@ class App:
         self.var_warn = tk.StringVar()
         self.var_crit = tk.StringVar()
         self.var_slide = tk.StringVar()
+        self.var_use_bank = tk.BooleanVar()
 
         ttk.Label(ed, text="Label").grid(row=0, column=0, sticky="w")
         ttk.Entry(ed, textvariable=self.var_label, width=30).grid(
@@ -396,6 +397,13 @@ class App:
         self.line_swatch.pack(side="left")
         ttk.Button(cf, text="Use default", command=lambda: self._line_color_set(None)).pack(
             side="left", padx=6)
+        bf = ttk.Frame(ed)
+        bf.grid(row=4, column=3, sticky="e", pady=(6, 0))
+        b = ttk.Checkbutton(bf, text="Use the time bank", variable=self.var_use_bank)
+        b.pack(side="right")
+        Tooltip(b, "When this line starts it takes the whole time bank:\n"
+                   "saved time makes it longer, a deficit makes it shorter\n"
+                   "(never below the minimum share). Handy for a closing discussion.")
         ttk.Label(ed, text="Warn at").grid(row=5, column=0, sticky="w", pady=(6, 0))
         wf = ttk.Frame(ed)
         wf.grid(row=5, column=1, columnspan=3, sticky="w", padx=6, pady=(6, 0))
@@ -408,7 +416,7 @@ class App:
         self.lbl_ed_error.grid(row=6, column=0, columnspan=4, sticky="w", pady=(6, 0))
         ed.columnconfigure(3, weight=1)
         for var in (self.var_label, self.var_kind, self.var_length, self.var_auto,
-                    self.var_warn, self.var_crit, self.var_slide):
+                    self.var_warn, self.var_crit, self.var_slide, self.var_use_bank):
             var.trace_add("write", self._on_editor_change)
 
     # ------------------------------------------------------------ display
@@ -597,7 +605,8 @@ class App:
         v = self._dvar("mode", tk.StringVar, target="bank")
         for r, (mode, text) in enumerate((
                 (BANK_SHOW, "Only show it. \u201cUse bank\u201d gives the bank to the "
-                            "current line (adds savings or takes a deficit)."),
+                            "current line; lines ticked \u201cUse the time bank\u201d "
+                            "take it automatically."),
                 (BANK_SHORTEN, "Absorb deficits: shorten all upcoming countdowns "
                                "proportionally."),
                 (BANK_NEXT, "Absorb deficits: take them from the next countdown first.")),
@@ -816,6 +825,8 @@ class App:
         else:
             kind = "Timer"
             length = format_mmss(line.duration) if line.duration else "open"
+        if line.use_bank and line.has_end:
+            length += " \u00B1"
         start = "after previous" if line.auto else "manually"
         return (marker + str(i + 1), line.label, kind, length, start,
                 line.slide or "", line.color or "default")
@@ -861,6 +872,7 @@ class App:
                 self.var_warn.set(format_mmss(line.warn) if line.warn is not None else "")
                 self.var_crit.set(format_mmss(line.critical) if line.critical is not None else "")
                 self.var_slide.set(str(line.slide) if line.slide else "")
+                self.var_use_bank.set(line.use_bank)
                 self._update_length_label(line.kind)
             else:
                 for var in (self.var_label, self.var_length, self.var_warn, self.var_crit,
@@ -895,6 +907,7 @@ class App:
         line.kind = self.var_kind.get()
         self._update_length_label(line.kind)
         line.start = START_AUTO if self.var_auto.get() else START_MANUAL
+        line.use_bank = bool(self.var_use_bank.get())
         try:
             text = self.var_length.get()
             line.duration = parse_duration(text) if text.strip() else 0
@@ -954,7 +967,8 @@ class App:
             return
         src = self.config.lines[i]
         copy_ = Line(src.label, src.kind, src.duration, src.start, src.color,
-                     src.warn, src.critical)   # slide trigger is not copied
+                     src.warn, src.critical,   # slide trigger is not copied
+                     use_bank=src.use_bank)
         self.config.lines.insert(i + 1, copy_)
         self._after_structure_change(i + 1)
 
@@ -1121,6 +1135,8 @@ class App:
             how = "starts automatically" if nxt.auto else "start manually"
             if nxt.slide:
                 how += " or at slide %d" % nxt.slide
+            if nxt.use_bank and nxt.has_end:
+                how += ", uses the bank"
             self.lbl_next.configure(text="Next: %s (%s, %s)" % (
                 nxt.label, format_mmss(nxt.duration) if nxt.has_end else "open", how))
         else:

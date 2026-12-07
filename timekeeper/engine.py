@@ -287,10 +287,22 @@ class Engine:
         return total
 
     def _auto_cut(self):
-        """Seconds to take off the line we are entering to absorb a deficit."""
+        """Seconds to add to (+) or take off (-) the line we are entering.
+
+        A line marked ``use_bank`` takes the whole bank: savings make it
+        longer, a deficit makes it shorter (never below the minimum share).
+        Otherwise the bank mode decides whether a deficit is absorbed.
+        """
         line = self.current
         mode = self.config.bank.mode
-        if line is None or not line.has_end or mode == BANK_SHOW or line.duration <= 0:
+        if line is None or not line.has_end or line.duration <= 0:
+            return 0
+        if line.use_bank:
+            bank = self._finished_bank()
+            floor = -(line.duration - line.duration * self.config.bank.min_share)
+            step = int(max(floor, bank) / 5) * 5      # 5-second steps, towards zero
+            return step
+        if mode == BANK_SHOW:
             return 0
         deficit = -self._finished_bank()
         if deficit < 5:
