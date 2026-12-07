@@ -1,0 +1,27 @@
+# PyInstaller recipe: builds a single portable dist/Timekeeper.exe
+#   python -m pip install pyinstaller
+#   python -m PyInstaller --noconfirm --clean timekeeper.spec
+
+a = Analysis(
+    ["run.py"],
+    pathex=[],
+    binaries=[],
+    datas=[],
+    hiddenimports=[],
+    excludes=["unittest", "pydoc", "test", "lib2to3"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name="Timekeeper",
+    console=False,          # no black console window
+    debug=False,
+    strip=False,
+    upx=False,              # UPX-packed exes trigger antivirus false positives
+    runtime_tmpdir=None,
+)

@@ -1,0 +1,22 @@
+{
+  "app": "timekeeper",
+  "version": 1,
+  "title": "Conference session: 3 talks with Q&A",
+  "lines": [
+    { "label": "Talk 1",   "type": "countdown", "duration": "15:00", "start": "manual" },
+    { "label": "Q&A 1",    "type": "countdown", "duration": "5:00",  "start": "auto", "color": "#7FD1FF" },
+    { "label": "Talk 2",   "type": "countdown", "duration": "15:00", "start": "manual" },
+    { "label": "Q&A 2",    "type": "countdown", "duration": "5:00",  "start": "auto", "color": "#7FD1FF" },
+    { "label": "Talk 3",   "type": "countdown", "duration": "15:00", "start": "manual" },
+    { "label": "Q&A 3",    "type": "countdown", "duration": "5:00",  "start": "auto", "color": "#7FD1FF" },
+    { "label": "Wrap-up",  "type": "timer",     "duration": "5:00",  "start": "manual" }
+  ],
+  "display": {
+    "style": "digits",
+    "anchor": "bottom-right",
+    "font_size": 96,
+    "warn_at": "3:00",
+    "critical_at": "1:00",
+    "sound": true
+  }
+}

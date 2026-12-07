@@ -1,0 +1,60 @@
+name: Test and build Windows exe
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # only used to attach the exe to a release on v* tags
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t . -v
+
+      - name: GUI smoke test (real window, overlay, hotkeys)
+        run: |
+          python -m pip install pillow
+          python tests/smoke_gui.py smoke-screenshots
+
+      - name: Upload smoke test screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: smoke-screenshots
+          path: smoke-screenshots
+          if-no-files-found: ignore
+
+      - name: Build Timekeeper.exe
+        run: |
+          python -m pip install pyinstaller
+          python -m PyInstaller --noconfirm --clean timekeeper.spec
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v6
+        with:
+          name: Timekeeper-windows
+          path: |
+            dist/Timekeeper.exe
+            examples/*.json
+
+      - name: Attach exe to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "Timekeeper $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/Timekeeper.exe examples/*.json --clobber
