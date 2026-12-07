@@ -8,7 +8,7 @@ PowerPoint slide events) all drive the same code path.
 import time
 from dataclasses import dataclass
 
-from .model import COUNTDOWN
+from .model import COUNTDOWN, BANK_SHOW, BANK_NEXT
 from .timefmt import display_seconds, format_mmss
 
 NORMAL = "normal"
@@ -17,8 +17,9 @@ CRITICAL = "critical"
 OVERTIME = "overtime"
 _PHASE_ORDER = {NORMAL: 0, WARN: 1, CRITICAL: 2, OVERTIME: 3}
 
-COMMANDS = ("start", "pause", "toggle", "reset", "reset_all", "next",
-            "previous", "select", "add_time", "plus_minute", "minus_minute")
+COMMANDS = ("start", "pause", "toggle", "stop", "reset", "reset_all", "next",
+            "previous", "select", "add_time", "plus_minute", "minus_minute",
+            "use_bank")
 
 
 @dataclass
@@ -37,6 +38,12 @@ class Snapshot:
     color: str = None          # per-line color override
     agenda_left: float = 0.0   # seconds left in the whole agenda from now
     has_end: bool = True
+    active: bool = False       # False = stopped: the overlay stays hidden
+    planned: int = 0           # the line's length as planned in the agenda
+    length: int = 0            # current length incl. +/- minutes and bank cuts
+    bank: float = 0.0          # time bank: saved (+) or overrun (-) seconds vs. plan
+    info: str = ""             # optional small info line (set by the console)
+    info_alert: bool = False   # draw the info line in the alert color
 
 
 class Engine:
@@ -46,6 +53,10 @@ class Engine:
         self.listeners = []
         self.index = 0
         self.running = False
+        self.active = False       # stopped = overlay hidden
+        self.results = {}         # line id -> seconds the line actually took
+        self.start_offset = 0.0   # bank from starting early (+) or late (-)
+        self.agenda_started = False
         self._acc = 0.0           # elapsed seconds banked before the last start
         self._since = None        # clock value of the last start while running
         self.bonus = 0            # seconds added/removed with +/- minute
@@ -61,8 +72,21 @@ class Engine:
     def set_config(self, config):
         self.config = config
         self.index = 0
+        self._clear_agenda()
         self._reset_line(running=False)
         self._emit("changed")
+
+    def _clear_agenda(self):
+        self.results = {}
+        self.active = False
+        self.start_offset = 0.0
+        self.agenda_started = False
+
+    def _mark_started(self):
+        """The first start of the agenda: the console may set start_offset."""
+        if not self.agenda_started:
+            self.agenda_started = True
+            self._emit("agenda_start")
 
     def lines_changed(self):
         """Call after lines were edited, added, removed or reordered."""
@@ -81,7 +105,7 @@ class Engine:
 
     def add_listener(self, callback):
         """callback(event_name, engine). Events: warn, critical, end,
-        advance, changed."""
+        advance, agenda_start, changed."""
         self.listeners.append(callback)
 
     def _emit(self, name):
@@ -136,8 +160,10 @@ class Engine:
     def start(self):
         if not self.current or self.running:
             return
+        self.active = True
         self.running = True
         self._since = self.clock()
+        self._mark_started()
         self._emit("changed")
 
     def pause(self):
@@ -154,12 +180,19 @@ class Engine:
         else:
             self.start()
 
+    def stop(self):
+        """Stop and reset the current line; the overlay disappears."""
+        self.active = False
+        self._reset_line(running=False)
+        self._emit("changed")
+
     def reset(self):
         self._reset_line(running=False)
         self._emit("changed")
 
     def reset_all(self):
         self.index = 0
+        self._clear_agenda()
         self._reset_line(running=False)
         self._emit("changed")
 
@@ -169,8 +202,12 @@ class Engine:
             return
         index = max(0, min(int(index), len(self.lines) - 1))
         keep = self.running if run is None else bool(run)
+        self._record()
         self.index = index
         self._reset_line(running=keep)
+        if keep:
+            self.active = True
+            self._mark_started()
         self._emit("changed")
 
     def next(self):
@@ -198,13 +235,75 @@ class Engine:
         self._refire_phases()
         self._emit("changed")
 
+    def use_bank(self):
+        """Give the banked time to the current line (or take a deficit from it)."""
+        line = self.current
+        if not line or not line.has_end:
+            return
+        amount = int(round(self.bank()))
+        if not amount:
+            return
+        floor = -(line.duration - int(line.duration * self.config.bank.min_share))
+        self.bonus = max(min(floor, self.bonus), self.bonus + amount)
+        self._refire_phases()
+        self._emit("changed")
+
     def _reset_line(self, running):
         self._acc = 0.0
-        self.bonus = 0
         self._fired = set()
         self.running = bool(running) and self.current is not None
         self._since = self.clock() if self.running else None
         self._sync_id()
+        self.bonus = self._auto_cut()
+
+    # ------------------------------------------------------------- time bank
+    def _record(self, elapsed=None):
+        """Remember how long the current line took when we leave it."""
+        line = self.current
+        if line is None or not line.has_end:
+            return
+        elapsed = self.elapsed if elapsed is None else elapsed
+        if elapsed > 0.5:
+            self.results[line.id] = elapsed
+
+    def _finished_bank(self):
+        """Saved (+) / overrun (-) seconds of all finished lines except the
+        current one, relative to the agenda's plan."""
+        current = self.current
+        total = self.start_offset
+        for line in self.lines:
+            if line is current or not line.has_end or line.id not in self.results:
+                continue
+            total += line.duration - self.results[line.id]
+        return total
+
+    def bank(self):
+        """Live time bank including the current line: its overtime counts
+        right away, and so do changes to its length (+/- minute, cuts)."""
+        total = self._finished_bank()
+        line = self.current
+        if line is not None and line.has_end:
+            total += line.duration - max(self._length(line), self.elapsed)
+        return total
+
+    def _auto_cut(self):
+        """Seconds to take off the line we are entering to absorb a deficit."""
+        line = self.current
+        mode = self.config.bank.mode
+        if line is None or not line.has_end or mode == BANK_SHOW or line.duration <= 0:
+            return 0
+        deficit = -self._finished_bank()
+        if deficit < 5:
+            return 0
+        room = line.duration - line.duration * self.config.bank.min_share
+        if mode == BANK_NEXT:
+            cut = min(room, deficit)
+        else:
+            upcoming = [l for l in self.lines[self.index:]
+                        if l.has_end and (l is line or l.id not in self.results)]
+            planned = sum(l.duration for l in upcoming) or 1
+            cut = min(room, deficit * line.duration / planned)
+        return -int(cut // 5 * 5)       # whole 5-second steps read calmer
 
     def _refire_phases(self):
         """After +/- time, allow warnings to trigger again if we moved back."""
@@ -250,6 +349,7 @@ class Engine:
             if nxt < len(self.lines) and self.lines[nxt].auto:
                 carry = -remaining
                 now = self.clock()
+                self._record(self._length(line))
                 self.index = nxt
                 self._reset_line(running=True)
                 self._acc = carry
@@ -274,6 +374,10 @@ class Engine:
             started=elapsed > 0,
             color=line.color,
             has_end=line.has_end,
+            active=self.active,
+            planned=line.duration,
+            length=length,
+            bank=self.bank(),
         )
         if line.kind == COUNTDOWN:
             remaining = length - elapsed

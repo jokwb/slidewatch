@@ -96,6 +96,22 @@ def main():
 
     def step4():
         shot(app, "3-overtime")
+        from timekeeper import powerpoint
+        print("powerpoint available:", powerpoint.AVAILABLE, "status:", app.ppt.status)
+        if sys.platform == "win32" and os.environ.get("EXPECT_PYWIN32"):
+            if not powerpoint.AVAILABLE:
+                errors.append("pywin32 missing: slide triggers unavailable")
+            elif not app.ppt.running:
+                errors.append("PowerPoint watcher thread is not running")
+        # a fake slide change goes through the same path as the real watcher
+        app.do("stop")
+        app.config.triggers.powerpoint = True
+        app.ppt.events.put(("slide", 1, "[timer: line 2]", "deck.pptx"))
+        app._poll_powerpoint()
+        if not (app.engine.index == 1 and app.engine.running and app.engine.active):
+            errors.append("slide trigger did not start line 2")
+        app.ppt.events.put(("end",))
+        app._poll_powerpoint()
         for cmd in ("toggle", "toggle", "previous", "reset", "minus_minute", "next",
                     "show_hide", "show_hide", "click_through", "reset_all"):
             app.do(cmd)

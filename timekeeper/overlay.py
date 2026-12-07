@@ -79,7 +79,7 @@ class Renderer:
             return "right"
         return "center"
 
-    def _layout(self, display, text, label):
+    def _layout(self, display, text, label, info=""):
         s = self.scale
         fs = max(8, int(round(display.font_size * s)))
         ow = int(round(display.outline_width * s))
@@ -104,10 +104,14 @@ class Renderer:
         show_label = display.show_label and bool(label)
         label_w = f_label.measure(label) if show_label else 0
         label_h = f_label.metrics("linespace") if show_label else 0
+        f_info = tkfont.Font(family=display.font_family,
+                             size=-max(9, int(round(fs * 0.24))), weight=weight)
+        info_w = f_info.measure(re.sub(r"\d", "0", info)) if info else 0
+        info_h = f_info.metrics("linespace") if info else 0
         pad = ow + 3
-        content_w = max(row_w, label_w)
+        content_w = max(row_w, label_w, info_w)
         width = content_w + 2 * pad
-        height = row_h + bar_gap + bar_h + label_h + 2 * pad
+        height = row_h + bar_gap + bar_h + label_h + info_h + 2 * pad
         align = self._align(display)
 
         def x_for(w):
@@ -134,6 +138,9 @@ class Renderer:
             "bar": (row_x, pad + row_h + bar_gap, row_x + row_w, pad + row_h + bar_gap + bar_h),
             "label_x": x_for(label_w) + label_w / 2.0,
             "label_y": pad + row_h + bar_gap + bar_h + label_h / 2.0,
+            "f_info": f_info, "show_info": bool(info),
+            "info_x": x_for(info_w) + info_w / 2.0,
+            "info_y": pad + row_h + bar_gap + bar_h + label_h + info_h / 2.0,
         }
 
     def _outlined_text(self, name, x, y, font, ow, outline_color):
@@ -152,11 +159,11 @@ class Renderer:
         self.items[name] = main
         self.items[name + "_shadows"] = shadows
 
-    def _build(self, display, text, label):
+    def _build(self, display, text, label, info=""):
         c = self.canvas
         c.delete("all")
         self.items = {}
-        g = self._layout(display, text, label)
+        g = self._layout(display, text, label, info)
         self.geo = g
         ow = g["ow"]
         oc = display.outline_color
@@ -178,6 +185,9 @@ class Renderer:
         if g["show_label"]:
             self._outlined_text("label", g["label_x"], g["label_y"], g["f_label"],
                                 max(1, ow - 1) if ow else 0, oc)
+        if g["show_info"]:
+            self._outlined_text("info", g["info_x"], g["info_y"], g["f_info"],
+                                max(1, ow - 1) if ow else 0, oc)
         self.size = (g["width"], g["height"])
         c.configure(width=g["width"], height=g["height"])
 
@@ -185,15 +195,16 @@ class Renderer:
         """Draw the snapshot. Returns True if the drawing changed size."""
         text = snap.text
         label = snap.label or ""
+        info = snap.info or ""
         key = (display.style, display.show_label, display.show_bar,
                display.font_family, display.font_size, display.bold,
                display.outline_width, display.outline_color, display.anchor,
                re.sub(r"\d", "0", text), label if display.show_label else "",
-               self.scale, self.align)
+               re.sub(r"\d", "0", info), self.scale, self.align)
         resized = False
         if key != self._key:
             old = self.size
-            self._build(display, text, label)
+            self._build(display, text, label, info)
             self._key = key
             resized = self.size != old
         color = phase_color(snap, display, t)
@@ -203,6 +214,13 @@ class Renderer:
                 c.itemconfigure(self.items[name], text=value, fill=color)
                 for sid in self.items[name + "_shadows"]:
                     c.itemconfigure(sid, text=value)
+        if "info" in self.items:
+            info_color = display.color_critical if snap.info_alert else display.color_normal
+            if snap.started and not snap.running:
+                info_color = mix(info_color, "#7F7F7F", 0.55)
+            c.itemconfigure(self.items["info"], text=info, fill=info_color)
+            for sid in self.items["info_shadows"]:
+                c.itemconfigure(sid, text=info)
         # share of the ring / bar that is still filled
         if snap.has_end:
             # time is up: full, flashing disc / bar
@@ -332,9 +350,10 @@ class Overlay:
         return winapi.pick_monitor(self.monitors(), self.get_display().monitor)
 
     # ------------------------------------------------------------ rendering
-    def render(self, snap, t, idle_hidden=False):
+    def render(self, snap, t):
         d = self.get_display()
-        want_visible = d.visible and snap.index >= 0 and not idle_hidden
+        want_visible = (d.visible and snap.index >= 0 and
+                        (snap.active or d.show_when_stopped))
         if not want_visible:
             if self.shown:
                 self.win.withdraw()
