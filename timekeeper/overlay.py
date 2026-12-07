@@ -310,6 +310,7 @@ class Overlay:
         self.canvas.pack()
         self.renderer = Renderer(self.canvas, bg)
         self.shown = False
+        self.placed = None
         self._applied = None
         self._drag = None
         self._monitors = None
@@ -364,6 +365,8 @@ class Overlay:
             pass
         self.win.attributes("-topmost", True)
         winapi.configure_overlay_window(self.win, d.click_through)
+        winapi.place_window(self.win, x, y, w, h)
+        self.placed = (x, y, w, h)
 
     def refresh(self):
         """Force re-layout and re-placement (after settings changed)."""

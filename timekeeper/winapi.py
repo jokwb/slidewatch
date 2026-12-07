@@ -211,6 +211,18 @@ def configure_overlay_window(window, click_through):
         pass
 
 
+def place_window(window, x, y, width, height):
+    """Move and size the window directly. Tk on Windows does not always move
+    an overrideredirect window when only its size request changed."""
+    if not IS_WINDOWS:
+        return
+    try:
+        user32.SetWindowPos(_hwnd(window), ctypes.c_void_p(HWND_TOPMOST), int(x), int(y),
+                            int(width), int(height), SWP_NOACTIVATE)
+    except Exception:
+        pass
+
+
 def keep_on_top(window):
     """Re-assert topmost without activating; slideshows like to push it back."""
     if not IS_WINDOWS:

@@ -48,7 +48,12 @@ def shot(app, name):
     pixels = list(crop.getdata())
     key = tuple(int(TRANSPARENT_KEY[i:i + 2], 16) for i in (1, 3, 5))
     leaked = sum(1 for p in pixels if p == key) / float(len(pixels) or 1)
-    print("%s: overlay %s, key-colored pixels %.1f%%" % (name, box, leaked * 100))
+    print("%s: overlay %s, key-colored pixels %.1f%%, intended %s, tk %s" % (
+        name, box, leaked * 100, app.overlay.placed, win.geometry()))
+    mon = app.overlay.monitor()
+    d = app.config.display
+    if d.anchor == "top-right" and abs(box[2] - (mon.x + mon.width - d.margin_x)) > 2:
+        errors.append("%s: overlay is not in its corner: %s on %s" % (name, box, mon))
     if app.overlay.transparent and leaked > 0.02:
         errors.append("%s: overlay background is not transparent" % name)
     if os.environ.get("SMOKE_PRINT_SHOTS"):
