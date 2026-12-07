@@ -21,12 +21,14 @@ os.environ["HOME"] = _home
 
 from timekeeper import winapi  # noqa: E402
 from timekeeper.console import App  # noqa: E402
+from timekeeper.overlay import TRANSPARENT_KEY  # noqa: E402
 
 errors = []
 shots_dir = sys.argv[1] if len(sys.argv) > 1 else None
 
 
 def shot(app, name):
+    """Save a screenshot and check the overlay really is see-through."""
     if not shots_dir:
         return
     try:
@@ -35,7 +37,31 @@ def shot(app, name):
         return
     app.root.update()
     os.makedirs(shots_dir, exist_ok=True)
-    ImageGrab.grab(all_screens=True).save(os.path.join(shots_dir, name + ".png"))
+    img = ImageGrab.grab(all_screens=True)
+    img.save(os.path.join(shots_dir, name + ".png"))
+    if not app.overlay.shown:
+        return
+    win = app.overlay.win
+    box = (win.winfo_rootx(), win.winfo_rooty(),
+           win.winfo_rootx() + win.winfo_width(), win.winfo_rooty() + win.winfo_height())
+    crop = img.crop(box).convert("RGB")
+    pixels = list(crop.getdata())
+    key = tuple(int(TRANSPARENT_KEY[i:i + 2], 16) for i in (1, 3, 5))
+    leaked = sum(1 for p in pixels if p == key) / float(len(pixels) or 1)
+    print("%s: overlay %s, key-colored pixels %.1f%%" % (name, box, leaked * 100))
+    if app.overlay.transparent and leaked > 0.02:
+        errors.append("%s: overlay background is not transparent" % name)
+    if os.environ.get("SMOKE_PRINT_SHOTS"):
+        import base64
+        import io
+        margin = 60
+        region = img.crop((max(0, box[0] - margin), max(0, box[1] - margin),
+                           min(img.width, box[2] + margin), min(img.height, box[3] + margin)))
+        for label, picture in (("overlay", region), ("screen", img.resize(
+                (img.width // 2, img.height // 2)))):
+            buf = io.BytesIO()
+            picture.convert("RGB").save(buf, "PNG", optimize=True)
+            print("SHOT %s-%s %s" % (name, label, base64.b64encode(buf.getvalue()).decode()))
 
 
 def main():
