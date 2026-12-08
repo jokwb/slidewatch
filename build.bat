@@ -1,10 +1,17 @@
 @echo off
 rem Builds dist\Timekeeper.exe - a single portable file, no installation needed.
-rem Requires Python 3.9+ from python.org (tkinter is included there).
+rem Uses uv (https://docs.astral.sh/uv/) if it is installed, otherwise pip.
 setlocal
 cd /d "%~dp0"
-python -m pip install --upgrade pyinstaller pywin32 || goto :error
-python -m PyInstaller --noconfirm --clean timekeeper.spec || goto :error
+where uv >nul 2>nul
+if %errorlevel%==0 (
+    uv sync --locked --group build || goto :error
+    uv run pyinstaller --noconfirm --clean timekeeper.spec || goto :error
+) else (
+    rem Requires Python 3.9+ from python.org (tkinter is included there).
+    python -m pip install --upgrade pyinstaller pywin32 || goto :error
+    python -m PyInstaller --noconfirm --clean timekeeper.spec || goto :error
+)
 echo.
 echo Done: %cd%\dist\Timekeeper.exe
 exit /b 0
