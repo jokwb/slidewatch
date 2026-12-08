@@ -149,6 +149,7 @@ available on Windows.
 | Show / hide overlay    | `Ctrl+Alt+H`      |
 | Lock / unlock overlay  | `Ctrl+Alt+L`      |
 | Give time bank to line | (none, can be set) |
+| Bring console back     | `Ctrl+Alt+C`      |
 
 You can change them in the **Hotkeys** tab. The format is `ctrl`/`alt`/`shift`/`win`
 plus a key: `a`–`z`, `0`–`9`, `f1`–`f24`, `space`, `left`, `right`, `up`, `down`,
@@ -163,6 +164,19 @@ Notes:
   target). For an open-ended timer it shifts the clock instead.
 - A paused timer is shown dimmed on the overlay, so you can see it isn't
   running.
+
+### Changing screens (office monitor, projector, meeting room)
+
+- When it starts, Timekeeper only reuses the saved console position if that
+  position is on one of the screens that are connected now. Otherwise the
+  console opens in the middle of the main screen.
+- While it runs, Timekeeper checks the screens every two seconds. If a screen
+  is plugged in or removed, the overlay moves to the right screen, and a
+  console that was on a removed screen comes back.
+- The overlay is always kept inside its screen. If its screen is gone, it goes
+  to the last connected screen.
+- Emergency: `Ctrl+Alt+C` (or *Overlay → Move console to the main screen*)
+  puts the console in the middle of the main screen and brings it to the front.
 
 ## Time bank and end time
 

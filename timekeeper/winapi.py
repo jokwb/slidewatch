@@ -111,10 +111,12 @@ def set_dpi_aware():
 
 # ---------------------------------------------------------------- monitors
 class Monitor:
-    def __init__(self, x, y, width, height, primary=False, name=""):
+    def __init__(self, x, y, width, height, primary=False, name="", work=None):
         self.x, self.y, self.width, self.height = x, y, width, height
         self.primary = primary
         self.name = name
+        # work area = screen minus the taskbar: (x, y, width, height)
+        self.work = work or (x, y, width, height)
 
     def describe(self, index):
         return "%d: %dx%d%s" % (index + 1, self.width, self.height,
@@ -152,9 +154,12 @@ def list_monitors(tk_root=None):
                 info.cbSize = ctypes.sizeof(MONITORINFOEXW)
                 if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
                     r = info.rcMonitor
+                    w = info.rcWork
                     monitors.append(Monitor(r.left, r.top, r.right - r.left,
                                             r.bottom - r.top,
-                                            bool(info.dwFlags & 1), info.szDevice))
+                                            bool(info.dwFlags & 1), info.szDevice,
+                                            (w.left, w.top, w.right - w.left,
+                                             w.bottom - w.top)))
                 return 1
 
             user32.EnumDisplayMonitors(None, None, proc_type(callback), 0)

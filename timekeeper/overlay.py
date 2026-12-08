@@ -271,6 +271,9 @@ def anchor_position(display, monitor, width, height):
         y = monitor.y + monitor.height - height - my
     else:
         y = monitor.y + (monitor.height - height) // 2 + my
+    # never leave the screen, e.g. margins saved on a bigger monitor
+    x = max(monitor.x, min(x, monitor.x + monitor.width - width))
+    y = max(monitor.y, min(y, monitor.y + monitor.height - height))
     return int(x), int(y)
 
 

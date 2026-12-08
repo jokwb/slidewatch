@@ -8,7 +8,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk, filedialog, messagebox, colorchooser
 
-from . import APP_NAME, __version__, sound, winapi, powerpoint
+from . import APP_NAME, __version__, sound, winapi, powerpoint, screens
 from .engine import Engine, WARN, CRITICAL, OVERTIME
 from .model import (Config, Line, COUNTDOWN, TIMER, START_AUTO, START_MANUAL,
                     ANCHORS, STYLES, DEFAULT_HOTKEYS, HOTKEY_LABELS,
@@ -135,9 +135,16 @@ class App:
         self._load_into_ui()
         self._register_hotkeys(show_errors=False)
         self._apply_triggers()
-        geometry = session.get("geometry") if session else None
-        self.root.geometry(geometry or "900x820")
-        self.root.minsize(820, 660)
+        # The saved position may belong to a screen that is not connected any
+        # more (office monitor vs. meeting room): only reuse it if it fits.
+        self._screens_sig = None
+        self._screen_check = 0
+        saved = session.get("geometry") if session else None
+        monitors = winapi.list_monitors(self.root)
+        w, h, x, y = screens.fit_window(saved, monitors)
+        self._normal_geometry = screens.format_geometry(w, h, x, y)
+        self.root.minsize(min(820, w), min(660, h))
+        self.root.geometry(self._normal_geometry)
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
         self.root.deiconify()
         self._tick()
@@ -279,6 +286,7 @@ class App:
         v.add_command(label="Lock / unlock overlay (click-through)",
                       command=lambda: self.do("click_through"))
         v.add_command(label="Put overlay back in its corner", command=self.reset_overlay_position)
+        v.add_command(label="Move console to the main screen", command=self.bring_console_back)
         m.add_cascade(label="Overlay", menu=v)
 
         h = tk.Menu(m, tearoff=False)
@@ -1004,6 +1012,9 @@ class App:
     def do(self, action, *args):
         """All buttons, menu entries and hotkeys end up here."""
         d = self.config.display
+        if action == "show_console":
+            self.bring_console_back()
+            return
         if action == "show_hide":
             d.visible = not d.visible
             self.overlay.refresh()
@@ -1060,7 +1071,66 @@ class App:
         self.preview.scale = min(1.0, 56.0 / max(1, d.font_size))
         self.preview.render(snap, d, t)
         self._update_info(snap)
+        self._screen_check += 1
+        if self._screen_check >= 40:          # about every 2 s
+            self._screen_check = 0
+            self._check_screens()
         self.root.after(TICK_MS, self._tick)
+
+    # ============================================================= screens
+    def _check_screens(self, force=False):
+        """React to screens being plugged in or removed while running, and
+        rescue a console window that ended up outside every screen."""
+        try:
+            monitors = winapi.list_monitors(self.root)
+        except Exception:
+            return
+        sig = screens.monitors_signature(monitors)
+        changed = sig != self._screens_sig
+        if changed and self._screens_sig is not None:
+            self.set_status("Screen setup changed: %d screen(s)." % len(monitors))
+        if changed:
+            self._screens_sig = sig
+            self.overlay._monitors = monitors
+            self.overlay.refresh()
+            self._loading = True
+            try:
+                self._fill_monitors()
+            finally:
+                self._loading = False
+        if self.root.state() != "normal":
+            return            # minimised / maximised: Windows handles those
+        current = self.root.geometry()
+        parsed = screens.parse_geometry(current)
+        if parsed is None:
+            return
+        w, h, x, y = screens.fit_window(current, monitors, strict=False)
+        if (x, y) != parsed[2:] or force:
+            self.root.geometry(screens.format_geometry(w, h, x, y))
+            self.set_status("Moved the console back onto the screen.")
+            current = self.root.geometry()
+        self._normal_geometry = current
+
+    def bring_console_back(self):
+        """Emergency: put the console in the middle of the main screen."""
+        monitors = winapi.list_monitors(self.root)
+        self.overlay._monitors = monitors
+        self.overlay.refresh()
+        parsed = screens.parse_geometry(self.root.geometry())
+        size = parsed[:2] if parsed else (900, 820)
+        w, h, x, y = screens.centered(size[0], size[1], monitors[0])
+        self.root.deiconify()
+        self.root.state("normal")
+        self.root.geometry(screens.format_geometry(w, h, x, y))
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(300, lambda: self.root.attributes("-topmost", False))
+        try:
+            self.root.focus_force()
+        except tk.TclError:
+            pass
+        self._normal_geometry = self.root.geometry()
+        self.set_status("Console moved to the main screen.")
 
     def _end_status(self, snap):
         """(seconds until the end time, seconds the agenda still needs) or None."""
@@ -1232,8 +1302,11 @@ class App:
         self._autosave_job = None
         try:
             data = self.config.to_json()
+            if self.root.state() == "normal":
+                self._normal_geometry = self.root.geometry()
+            # never store the position of a minimised window (-32000, -32000)
             data["console"] = {"file": self.path, "dirty": self.dirty,
-                               "geometry": self.root.geometry()}
+                               "geometry": self._normal_geometry}
             tmp = self.session_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, indent=2, ensure_ascii=False)
@@ -1393,6 +1466,11 @@ class App:
         self._autosave()
         self.hotkeys.stop()
         self.ppt.stop()
+        for job in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+            try:
+                self.root.after_cancel(job)
+            except tk.TclError:
+                pass
         self.overlay.destroy()
         self.root.destroy()
 

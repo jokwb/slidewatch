@@ -219,12 +219,14 @@ DEFAULT_HOTKEYS = {
     "show_hide": "ctrl+alt+h",
     "click_through": "ctrl+alt+l",
     "use_bank": "",
+    "show_console": "ctrl+alt+c",
 }
 
 HOTKEY_LABELS = {
     "toggle": "Start / pause",
     "stop": "Stop (hide overlay)",
     "use_bank": "Give time bank to line",
+    "show_console": "Bring console back (main screen)",
     "next": "Next line",
     "previous": "Previous line",
     "reset": "Reset line",
