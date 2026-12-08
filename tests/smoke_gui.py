@@ -70,7 +70,42 @@ def shot(app, name):
             print("SHOT %s-%s %s" % (name, label, base64.b64encode(buf.getvalue()).decode()))
 
 
+def write_offscreen_session():
+    """A session saved on a screen that is gone: the console must still show."""
+    import json
+    from timekeeper.console import app_data_dir
+    from timekeeper.model import default_config
+    data = default_config().to_json()
+    data["console"] = {"file": None, "dirty": False, "geometry": "900x820+-6000+4000"}
+    with open(os.path.join(app_data_dir(), "session.json"), "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+
+
+def check_console_visible(app, when):
+    root = app.root
+    root.update()
+    mons = winapi.list_monitors(root)
+    x, y = root.winfo_x(), root.winfo_y()
+    on_screen = any(m.contains(x + 50, y + 10) for m in mons)
+    print("%s: console at %s, on screen: %s" % (when, root.geometry(), on_screen))
+    if not on_screen:
+        errors.append("%s: console window is off-screen at %s" % (when, root.geometry()))
+
+
 def main():
+    write_offscreen_session()
+    probe = App()
+    check_console_visible(probe, "start with off-screen session")
+    probe.root.geometry("+9000+9000")         # a screen was unplugged while running
+    probe.root.update()
+    probe._check_screens()
+    check_console_visible(probe, "after screen change")
+    probe.root.geometry("+9000+9000")
+    probe.do("show_console")
+    check_console_visible(probe, "after emergency hotkey")
+    probe.dirty = False
+    probe.quit()
+
     example = os.path.join(os.path.dirname(HERE), "examples", "weekly-meeting.json")
     app = App(example)
     app.root.report_callback_exception = (
