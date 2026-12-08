@@ -1113,6 +1113,7 @@ class App:
 
     def bring_console_back(self):
         """Emergency: put the console in the middle of the main screen."""
+        self.root.update_idletasks()      # apply any pending move first
         monitors = winapi.list_monitors(self.root)
         self.overlay._monitors = monitors
         self.overlay.refresh()
@@ -1122,6 +1123,7 @@ class App:
         self.root.deiconify()
         self.root.state("normal")
         self.root.geometry(screens.format_geometry(w, h, x, y))
+        self.root.update_idletasks()
         self.root.lift()
         self.root.attributes("-topmost", True)
         self.root.after(300, lambda: self.root.attributes("-topmost", False))
