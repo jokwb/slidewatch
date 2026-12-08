@@ -33,6 +33,23 @@ controls.
 - **Styles:** digits, ring, or ring + digits. The ring is a disc whose transparent
   wedge grows clockwise as the time runs out. There's also an optional thin
   progress line and the line's label.
+- **Start, pause, stop:** Timekeeper starts *stopped*, so nothing is drawn until
+  you start a line. **Stop** resets the current line and hides the overlay again.
+  A paused timer stays visible but dimmed.
+- **End time:** set the meeting's real end time (for example `15:30`). The console
+  and, optionally, the overlay show the time left until then ("until 15:30:
+  23:10"). It turns red as soon as the rest of the agenda no longer fits.
+- **Time bank:** each finished line is compared with its plan. Time saved goes
+  in (+) and overruns go out (−). Overtime of the running line counts
+  immediately, and so does starting the meeting late. By default the bank is
+  only shown in the console, not on the overlay. **Use bank** gives it to the
+  current line: savings make the line longer, and a deficit makes it shorter.
+  A line with **Use the time bank** ticked, such as a closing discussion, takes
+  the bank automatically when it starts. Optionally, deficits can shorten the
+  upcoming countdowns automatically.
+- **PowerPoint slide triggers:** when a line is tied to a slide number, or a
+  slide's speaker notes contain a tag such as `[timer: next]`, the timer follows
+  the slideshow.
 - **Global hotkeys** that work while PowerPoint has the focus. Every hotkey also
   has a button in the console.
 - **Optional beeps** at the warning, "almost over" and zero.
@@ -40,7 +57,9 @@ controls.
   *Append lines from file* to merge agendas.
 - **Remembers your session:** the last agenda and settings are restored on start.
   It also shows the planned end time of the meeting ("ends ≈ 15:42") as you go.
-- No dependencies beyond the Python standard library (tkinter + ctypes).
+- No dependencies beyond the Python standard library (tkinter + ctypes). The only
+  exception is the optional `pywin32` for the PowerPoint triggers, which is bundled
+  in the exe.
 
 ## Getting the app
 
@@ -60,7 +79,7 @@ If you push a tag such as `v1.0.0`, the exe is also attached to a GitHub release
 2. Double-click `build.bat`, or run:
 
    ```bat
-   python -m pip install pyinstaller
+   python -m pip install pyinstaller pywin32
    python -m PyInstaller --noconfirm --clean timekeeper.spec
    ```
 
@@ -92,6 +111,7 @@ available on Windows.
 | Action                 | Hotkey            |
 |------------------------|-------------------|
 | Start / pause          | `Ctrl+Alt+Space`  |
+| Stop (hide overlay)    | `Ctrl+Alt+S`      |
 | Next line              | `Ctrl+Alt+→`      |
 | Previous line          | `Ctrl+Alt+←`      |
 | Reset line             | `Ctrl+Alt+R`      |
@@ -99,6 +119,7 @@ available on Windows.
 | −1 minute              | `Ctrl+Alt+↓`      |
 | Show / hide overlay    | `Ctrl+Alt+H`      |
 | Lock / unlock overlay  | `Ctrl+Alt+L`      |
+| Give time bank to line | (none, can be set) |
 
 You can change them in the **Hotkeys** tab. The format is `ctrl`/`alt`/`shift`/`win`
 plus a key: `a`–`z`, `0`–`9`, `f1`–`f24`, `space`, `left`, `right`, `up`, `down`,
@@ -114,6 +135,60 @@ Notes:
 - A paused timer is shown dimmed on the overlay, so you can see it isn't
   running.
 
+## Time bank and end time
+
+Set **Starts at** and **Ends at** in the Agenda tab (both optional, as `HH:MM`).
+
+- *Time left until the end time* counts down to the real clock time. Next to it,
+  the console shows how long the remaining agenda needs and whether it still
+  fits.
+- The *time bank* is the difference between the plan and reality. A line that
+  ends early adds its unused time, and a line that overruns subtracts its
+  overtime. If the meeting starts late, the bank starts negative. Without a
+  start time, the planned start is the end time minus the agenda length.
+- Tick **Use the time bank** on a line, such as a closing discussion, and that
+  line takes the whole bank when it starts. Saved time makes it longer, and a
+  deficit makes it shorter, but never below the minimum share. In the agenda
+  list such lines are marked with `±` after their length.
+- The audience sees no bank information unless you turn on *Show the bank on
+  the overlay*. They only see the time, which already includes any adjustment.
+- In **Time & triggers → Time bank**, choose what happens to a deficit:
+  - **Only show it** (default): nothing changes by itself. *Use bank* (button,
+    menu or a hotkey you assign) adds the bank to the current line, or takes the
+    deficit from it.
+  - **Shorten upcoming countdowns:** the deficit is spread over all remaining
+    countdowns in proportion to their length.
+  - **Take it from the next countdown:** the next line absorbs as much as it can,
+    and the rest carries over.
+  - In both automatic modes, a line is never cut below a minimum share of its
+    plan (50% by default), and cuts are made in 5-second steps. The console shows
+    "length 10:00 → 8:20".
+
+## PowerPoint slide triggers
+
+Timekeeper watches a running PowerPoint slideshow and can drive the timer from
+it. It needs Windows and the `pywin32` package, which is bundled in
+`Timekeeper.exe`. When you run from source, install it with `pip install pywin32`.
+
+- **Slide numbers:** in the line editor, set *or at PowerPoint slide*. When the
+  slideshow reaches that slide, the line starts.
+- **Tags in the speaker notes:** write any of these into a slide's notes:
+
+  | Tag | Effect |
+  |-----|--------|
+  | `[timer: next]` | next line |
+  | `[timer: Q&A]` | the line with that label |
+  | `[timer: line 3]` or `[timer: 3]` | line 3 |
+  | `[timer: start]` / `[timer: pause]` / `[timer: stop]` | as the buttons |
+
+- Triggers only move **forward**. Going back a slide to show something again
+  never restarts an earlier item. While the timer is stopped, any trigger may
+  start any line.
+- **Time & triggers → When the slideshow ends** decides what happens then: keep
+  running, pause, or stop.
+- Timekeeper checks PowerPoint a few times per second, so it doesn't matter
+  whether PowerPoint is started before or after Timekeeper.
+
 ## JSON format
 
 Durations can be written as `"M:SS"`, `"H:MM:SS"`, a plain number of minutes (`"5"`),
@@ -125,12 +200,15 @@ is optional. Missing keys use the defaults.
   "app": "timekeeper",
   "version": 1,
   "title": "Weekly team meeting",
+  "start_time": "14:00",
+  "end_time": "14:45",
   "lines": [
     { "label": "Welcome",    "type": "countdown", "duration": "2:00",  "start": "manual" },
     { "label": "Updates",    "type": "countdown", "duration": "10:00", "start": "auto" },
     { "label": "Main topic", "type": "countdown", "duration": "20:00", "start": "manual",
       "warn": "5:00", "critical": "1:00", "color": "#7FD1FF" },
-    { "label": "Open end",   "type": "timer",     "duration": "0:00",  "start": "manual" }
+    { "label": "Discussion", "type": "countdown", "duration": "10:00", "start": "manual",
+      "use_bank": true, "slide": 14 }
   ],
   "display": {
     "style": "ring+digits",
@@ -157,17 +235,23 @@ is optional. Missing keys use the defaults.
     "click_through": false,
     "visible": true,
     "sound": false,
-    "hide_when_idle": false
+    "show_when_stopped": false,
+    "show_end_time": true,
+    "show_bank": false
   },
+  "bank": { "mode": "show", "min_share": 0.5 },
+  "triggers": { "powerpoint": true, "on_show_end": "keep" },
   "hotkeys": {
     "toggle": "ctrl+alt+space",
+    "stop": "ctrl+alt+s",
     "next": "ctrl+alt+right",
     "previous": "ctrl+alt+left",
     "reset": "ctrl+alt+r",
     "plus_minute": "ctrl+alt+up",
     "minus_minute": "ctrl+alt+down",
     "show_hide": "ctrl+alt+h",
-    "click_through": "ctrl+alt+l"
+    "click_through": "ctrl+alt+l",
+    "use_bank": ""
   }
 }
 ```
@@ -178,13 +262,20 @@ is optional. Missing keys use the defaults.
 | `duration` | countdown length, or the timer's target (`0:00` = open end) |
 | `start` | `manual`, or `auto` = starts when the previous line ends |
 | `color` | optional normal color of this line |
+| `slide` | optional PowerPoint slide number that starts this line |
+| `use_bank` | `true`: the line takes the whole time bank when it starts |
+| `start_time`, `end_time` | optional planned start and end of the meeting, `HH:MM` |
+| `bank.mode` | `show`, `shorten` or `next` (see Time bank) |
+| `bank.min_share` | the smallest share of a line's plan the automatic modes may leave (0–1) |
+| `triggers.on_show_end` | `keep`, `pause` or `stop` |
 | `warn`, `critical` | optional per-line "time left" thresholds |
 | `style` | `digits`, `ring` or `ring+digits` |
 | `monitor` | `-1` = last screen (projector), `0` = primary, `1` = second, … |
 | `anchor` | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right` |
 | `margin_x`, `margin_y` | distance in pixels from that corner |
 | `flash_seconds` | how long to flash after reaching zero (`0` = off) |
-| `hide_when_idle` | hide the overlay until the first line is started |
+| `show_when_stopped` | keep showing the overlay while stopped |
+| `show_end_time`, `show_bank` | info line on the overlay |
 
 A bare JSON list of lines is accepted too. Examples are in [`examples/`](examples).
 
@@ -195,7 +286,9 @@ The last session is saved to `%APPDATA%\Timekeeper\session.json`.
 ```
 run.py                  entry point (also used by PyInstaller)
 timekeeper/
-  engine.py             timer logic (no GUI): commands, phases, auto-chaining
+  engine.py             timer logic (no GUI): commands, phases, auto-chaining, bank
+  triggers.py           slide numbers / notes tags -> timer commands
+  powerpoint.py         watches a running slideshow via COM (pywin32)
   model.py              agenda/display/hotkey data + JSON import/export
   overlay.py            transparent always-on-top overlay + shared renderer
   console.py            the control window
@@ -213,7 +306,7 @@ Run the tests with `python -m unittest discover -s tests -t .`.
 
 Everything that changes the timer goes through one method,
 `Engine.command(name, *args)`, where `name` is one of `start`, `pause`, `toggle`,
-`next`, `previous`, `select` (with a line index), `reset`, `reset_all`,
-`plus_minute`, `minus_minute` or `add_time` (with seconds). Buttons and hotkeys
-already use it. Another trigger source, such as PowerPoint slide-change events
-via COM, only needs to call `app.do(...)` from the Tk thread.
+`stop`, `next`, `previous`, `select` (with a line index), `reset`, `reset_all`,
+`plus_minute`, `minus_minute`, `add_time` (with seconds) or `use_bank`.
+Buttons, hotkeys and the PowerPoint triggers all use it, so another trigger
+source only needs to call `app.do(...)` from the Tk thread.

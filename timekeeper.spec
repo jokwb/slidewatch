@@ -1,5 +1,5 @@
 # PyInstaller recipe: builds a single portable dist/Timekeeper.exe
-#   python -m pip install pyinstaller
+#   python -m pip install pyinstaller pywin32
 #   python -m PyInstaller --noconfirm --clean timekeeper.spec
 
 a = Analysis(
@@ -7,8 +7,9 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[],
-    hiddenimports=[],
-    excludes=["unittest", "pydoc", "test", "lib2to3"],
+    # pywin32 powers the PowerPoint slide triggers (optional at build time)
+    hiddenimports=["win32com.client", "pythoncom", "pywintypes"],
+    excludes=["pydoc", "test", "lib2to3"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

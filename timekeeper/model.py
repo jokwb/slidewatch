@@ -36,6 +36,31 @@ def _color(value, default):
     return value.upper()
 
 
+def _opt_slide(value):
+    if value is None or value == "" or value is False:
+        return None
+    number = int(value)
+    if number < 1:
+        raise ValueError("slide numbers start at 1")
+    return number
+
+
+def parse_clock(value):
+    """'15:30' / '9:05' / '1530' -> 'HH:MM', None for empty. Raises ValueError."""
+    if value is None:
+        return None
+    text = str(value).strip().replace(".", ":")
+    if not text:
+        return None
+    m = re.fullmatch(r"(\d{1,2}):?(\d{2})", text)
+    if not m:
+        raise ValueError("use HH:MM for the end time")
+    h, mi = int(m.group(1)), int(m.group(2))
+    if h > 23 or mi > 59:
+        raise ValueError("invalid time of day")
+    return "%02d:%02d" % (h, mi)
+
+
 def _opt_seconds(value):
     if value is None or value == "":
         return None
@@ -52,6 +77,8 @@ class Line:
     color: str = None              # overrides display.color_normal for this line
     warn: int = None               # overrides display.warn_at (seconds left)
     critical: int = None           # overrides display.critical_at (seconds left)
+    slide: int = None              # PowerPoint slide number that starts this line
+    use_bank: bool = False         # takes the whole time bank when the line starts
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     @property
@@ -75,6 +102,10 @@ class Line:
             data["warn"] = format_mmss(self.warn)
         if self.critical is not None:
             data["critical"] = format_mmss(self.critical)
+        if self.slide:
+            data["slide"] = self.slide
+        if self.use_bank:
+            data["use_bank"] = True
         return data
 
     @classmethod
@@ -105,6 +136,8 @@ class Line:
             color=_color(data.get("color"), None),
             warn=_opt_seconds(data.get("warn")),
             critical=_opt_seconds(data.get("critical")),
+            slide=_opt_slide(data.get("slide")),
+            use_bank=bool(data.get("use_bank", False)),
         )
 
 
@@ -135,7 +168,9 @@ class Display:
     click_through: bool = False
     visible: bool = True
     sound: bool = False
-    hide_when_idle: bool = False   # hide overlay while no line has been started
+    show_when_stopped: bool = False  # keep showing the overlay while stopped
+    show_end_time: bool = True     # info line: time left until the meeting's end time
+    show_bank: bool = False        # info line: time bank (off: keep the audience view calm)
 
     def to_json(self):
         data = asdict(self)
@@ -175,6 +210,7 @@ class Display:
 
 DEFAULT_HOTKEYS = {
     "toggle": "ctrl+alt+space",
+    "stop": "ctrl+alt+s",
     "next": "ctrl+alt+right",
     "previous": "ctrl+alt+left",
     "reset": "ctrl+alt+r",
@@ -182,10 +218,13 @@ DEFAULT_HOTKEYS = {
     "minus_minute": "ctrl+alt+down",
     "show_hide": "ctrl+alt+h",
     "click_through": "ctrl+alt+l",
+    "use_bank": "",
 }
 
 HOTKEY_LABELS = {
     "toggle": "Start / pause",
+    "stop": "Stop (hide overlay)",
+    "use_bank": "Give time bank to line",
     "next": "Next line",
     "previous": "Previous line",
     "reset": "Reset line",
@@ -196,20 +235,75 @@ HOTKEY_LABELS = {
 }
 
 
+BANK_SHOW = "show"          # only display the bank
+BANK_SHORTEN = "shorten"    # spread a deficit over all upcoming countdowns
+BANK_NEXT = "next"          # take a deficit from the next countdown first
+BANK_MODES = (BANK_SHOW, BANK_SHORTEN, BANK_NEXT)
+
+SHOW_END_ACTIONS = ("keep", "pause", "stop")
+
+
+@dataclass
+class Bank:
+    mode: str = BANK_SHOW
+    min_share: float = 0.5      # never shorten a line below this share of its plan
+
+    def to_json(self):
+        return {"mode": self.mode, "min_share": self.min_share}
+
+    @classmethod
+    def from_json(cls, data):
+        b = cls()
+        if isinstance(data, dict):
+            mode = str(data.get("mode", b.mode)).lower()
+            b.mode = mode if mode in BANK_MODES else BANK_SHOW
+            try:
+                b.min_share = max(0.0, min(1.0, float(data.get("min_share", b.min_share))))
+            except (TypeError, ValueError):
+                pass
+        return b
+
+
+@dataclass
+class Triggers:
+    powerpoint: bool = True     # follow a running PowerPoint slideshow
+    on_show_end: str = "keep"   # keep | pause | stop when the slideshow ends
+
+    def to_json(self):
+        return {"powerpoint": self.powerpoint, "on_show_end": self.on_show_end}
+
+    @classmethod
+    def from_json(cls, data):
+        t = cls()
+        if isinstance(data, dict):
+            t.powerpoint = bool(data.get("powerpoint", t.powerpoint))
+            action = str(data.get("on_show_end", t.on_show_end)).lower()
+            t.on_show_end = action if action in SHOW_END_ACTIONS else "keep"
+        return t
+
+
 @dataclass
 class Config:
     title: str = "Meeting"
     lines: list = field(default_factory=list)
     display: Display = field(default_factory=Display)
     hotkeys: dict = field(default_factory=lambda: dict(DEFAULT_HOTKEYS))
+    end_time: str = None        # "HH:MM" real clock time the meeting must end
+    start_time: str = None      # "HH:MM" planned start (default: end time - agenda)
+    bank: Bank = field(default_factory=Bank)
+    triggers: Triggers = field(default_factory=Triggers)
 
     def to_json(self):
         return {
             "app": "timekeeper",
             "version": FORMAT_VERSION,
             "title": self.title,
+            "start_time": self.start_time,
+            "end_time": self.end_time,
             "lines": [line.to_json() for line in self.lines],
             "display": self.display.to_json(),
+            "bank": self.bank.to_json(),
+            "triggers": self.triggers.to_json(),
             "hotkeys": dict(self.hotkeys),
         }
 
@@ -232,6 +326,10 @@ class Config:
             lines=[Line.from_json(item) for item in lines],
             display=Display.from_json(data.get("display", {})),
             hotkeys=hotkeys,
+            end_time=parse_clock(data.get("end_time")),
+            start_time=parse_clock(data.get("start_time")),
+            bank=Bank.from_json(data.get("bank")),
+            triggers=Triggers.from_json(data.get("triggers")),
         )
 
     def copy(self):

@@ -8,11 +8,13 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk, filedialog, messagebox, colorchooser
 
-from . import APP_NAME, __version__, sound, winapi
+from . import APP_NAME, __version__, sound, winapi, powerpoint
 from .engine import Engine, WARN, CRITICAL, OVERTIME
 from .model import (Config, Line, COUNTDOWN, TIMER, START_AUTO, START_MANUAL,
                     ANCHORS, STYLES, DEFAULT_HOTKEYS, HOTKEY_LABELS,
-                    default_config, load_config, save_config)
+                    BANK_SHORTEN, BANK_NEXT, BANK_SHOW, SHOW_END_ACTIONS,
+                    default_config, load_config, save_config, parse_clock)
+from .triggers import SlideRouter
 from .overlay import Overlay, Renderer
 from .timefmt import parse_duration, format_mmss
 
@@ -21,6 +23,26 @@ PREVIEW_BG = "#1F2023"
 STYLE_NAMES = {"digits": "Digits", "ring": "Ring", "ring+digits": "Ring + digits"}
 ANCHOR_NAMES = {a: a.replace("-", " ").capitalize() for a in ANCHORS}
 PHASE_NAMES = {WARN: "warning", CRITICAL: "almost over", OVERTIME: "time is up"}
+SHOW_END_NAMES = {"keep": "keep the timer running", "pause": "pause the timer",
+                  "stop": "stop the timer (hide overlay)"}
+
+
+def signed(seconds):
+    """+1:05 / −1:05 for the time bank."""
+    seconds = int(round(seconds))
+    return ("+" if seconds >= 0 else "−") + format_mmss(abs(seconds))
+
+
+def seconds_until(clock_text, now=None):
+    """Seconds from now until HH:MM today (negative once it has passed)."""
+    now = time.time() if now is None else now
+    lt = time.localtime(now)
+    h, m = (int(x) for x in clock_text.split(":"))
+    target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, h, m, 0, 0, 0, -1))
+    delta = target - now
+    if delta < -12 * 3600:      # an end time "tomorrow morning" for a late meeting
+        delta += 24 * 3600
+    return delta
 
 
 def app_data_dir():
@@ -103,6 +125,8 @@ class App:
         self.config = config
         self.engine = Engine(self.config)
         self.engine.add_listener(self._on_engine_event)
+        self.router = SlideRouter(self.engine)
+        self.ppt = powerpoint.PowerPointWatcher()
         self.hotkeys = winapi.HotkeyManager()
         self.overlay = Overlay(self.root, lambda: self.config.display,
                                on_moved=self._on_overlay_moved,
@@ -110,6 +134,7 @@ class App:
         self._build_ui()
         self._load_into_ui()
         self._register_hotkeys(show_errors=False)
+        self._apply_triggers()
         geometry = session.get("geometry") if session else None
         self.root.geometry(geometry or "900x820")
         self.root.minsize(820, 660)
@@ -162,7 +187,7 @@ class App:
         # ---- live panel: preview + info
         live = ttk.Frame(outer)
         live.pack(fill="x")
-        prev_frame = tk.Frame(live, bg=PREVIEW_BG, width=330, height=150)
+        prev_frame = tk.Frame(live, bg=PREVIEW_BG, width=330, height=170)
         prev_frame.pack(side="left")
         prev_frame.pack_propagate(False)
         self.preview_canvas = tk.Canvas(prev_frame, bg=PREVIEW_BG, highlightthickness=0)
@@ -179,6 +204,10 @@ class App:
         self.lbl_next.pack(anchor="w", pady=(4, 0))
         self.lbl_agenda = ttk.Label(info, style="Info.TLabel", text="")
         self.lbl_agenda.pack(anchor="w", pady=(4, 0))
+        self.lbl_end = ttk.Label(info, style="Info.TLabel", text="")
+        self.lbl_end.pack(anchor="w", pady=(4, 0))
+        self.lbl_bank = ttk.Label(info, style="Info.TLabel", text="")
+        self.lbl_bank.pack(anchor="w", pady=(4, 0))
 
         # ---- transport buttons (clickable counterparts of the hotkeys)
         bar = ttk.Frame(outer, padding=(0, 10, 0, 6))
@@ -196,10 +225,12 @@ class App:
 
         button("previous", "\u23EE Prev", lambda: self.do("previous"), "previous")
         button("toggle", "\u25B6 Start", lambda: self.do("toggle"), "toggle")
+        button("stop", "\u25A0 Stop", lambda: self.do("stop"), "stop")
         button("next", "Next \u23ED", lambda: self.do("next"), "next")
         button("reset", "\u21BA Reset", lambda: self.do("reset"), "reset")
         button("minus", "\u22121 min", lambda: self.do("minus_minute"), "minus_minute")
         button("plus", "+1 min", lambda: self.do("plus_minute"), "plus_minute")
+        button("bank", "Use bank", lambda: self.do("use_bank"), "use_bank")
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
         button("show", "Hide overlay", lambda: self.do("show_hide"), "show_hide")
         button("lock", "Lock overlay", lambda: self.do("click_through"), "click_through")
@@ -209,6 +240,7 @@ class App:
         self.notebook.pack(fill="both", expand=True, pady=(4, 0))
         self._build_agenda_tab()
         self._build_display_tab()
+        self._build_time_tab()
         self._build_hotkey_tab()
 
         # ---- status bar
@@ -231,10 +263,12 @@ class App:
         m.add_cascade(label="File", menu=f)
 
         t = tk.Menu(m, tearoff=False)
-        for label, cmd in (("Start / pause", "toggle"), ("Next line", "next"),
+        for label, cmd in (("Start / pause", "toggle"), ("Stop (hide overlay)", "stop"),
+                           ("Next line", "next"),
                            ("Previous line", "previous"), ("Reset line", "reset"),
                            ("+1 minute", "plus_minute"), ("\u22121 minute", "minus_minute")):
             t.add_command(label=label, command=lambda c=cmd: self.do(c))
+        t.add_command(label="Give time bank to current line", command=lambda: self.do("use_bank"))
         t.add_separator()
         t.add_command(label="Restart agenda from the top", command=lambda: self.do("reset_all"))
         t.add_command(label="Play test sound", command=lambda: sound.play("test", self.root))
@@ -269,8 +303,21 @@ class App:
         ttk.Label(top, text="Meeting title:").pack(side="left")
         self.var_title = tk.StringVar()
         ttk.Entry(top, textvariable=self.var_title).pack(side="left", fill="x",
-                                                          expand=True, padx=(6, 0))
+                                                          expand=True, padx=(6, 12))
+        ttk.Label(top, text="Starts at:").pack(side="left")
+        self.var_start = tk.StringVar()
+        e = ttk.Entry(top, textvariable=self.var_start, width=7)
+        e.pack(side="left", padx=(6, 12))
+        Tooltip(e, "Planned start, e.g. 14:00 (empty = end time minus the agenda).\n"
+                   "Starting later puts the delay into the time bank as a deficit.")
+        ttk.Label(top, text="Ends at:").pack(side="left")
+        self.var_end = tk.StringVar()
+        e = ttk.Entry(top, textvariable=self.var_end, width=7)
+        e.pack(side="left", padx=(6, 0))
+        Tooltip(e, "Real clock time the meeting has to end, e.g. 15:30 (empty = none)")
         self.var_title.trace_add("write", self._on_title)
+        self.var_end.trace_add("write", self._on_end_time)
+        self.var_start.trace_add("write", self._on_start_time)
 
         # editor for the selected line (packed first so it never gets clipped)
         ed = ttk.LabelFrame(tab, text="Selected line", padding=10)
@@ -279,12 +326,13 @@ class App:
         mid.pack(fill="both", expand=True)
         side = ttk.Frame(mid, padding=(8, 0, 0, 0))
         side.pack(side="right", fill="y")
-        cols = ("num", "label", "type", "length", "start", "color")
+        cols = ("num", "label", "type", "length", "start", "slide", "color")
         self.tree = ttk.Treeview(mid, columns=cols, show="headings", height=8,
                                  selectmode="browse")
-        widths = {"num": 46, "label": 200, "type": 90, "length": 64, "start": 110, "color": 76}
+        widths = {"num": 46, "label": 180, "type": 84, "length": 60, "start": 104,
+                  "slide": 48, "color": 72}
         heads = {"num": "#", "label": "Label", "type": "Type", "length": "Length",
-                 "start": "Starts", "color": "Color"}
+                 "start": "Starts", "slide": "Slide", "color": "Color"}
         for c in cols:
             self.tree.heading(c, text=heads[c])
             self.tree.column(c, width=widths[c], stretch=(c == "label"),
@@ -315,6 +363,8 @@ class App:
         self.var_auto = tk.BooleanVar()
         self.var_warn = tk.StringVar()
         self.var_crit = tk.StringVar()
+        self.var_slide = tk.StringVar()
+        self.var_use_bank = tk.BooleanVar()
 
         ttk.Label(ed, text="Label").grid(row=0, column=0, sticky="w")
         ttk.Entry(ed, textvariable=self.var_label, width=30).grid(
@@ -333,9 +383,12 @@ class App:
         self.lbl_length_hint = ttk.Label(ed, text="M:SS, or minutes (\u201c5\u201d = 5:00)",
                                          foreground="#666")
         self.lbl_length_hint.grid(row=2, column=2, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(ed, text="Start automatically when the previous line ends",
-                        variable=self.var_auto).grid(row=3, column=1, columnspan=3,
-                                                     sticky="w", padx=6, pady=(6, 0))
+        af = ttk.Frame(ed)
+        af.grid(row=3, column=1, columnspan=3, sticky="w", padx=6, pady=(6, 0))
+        ttk.Checkbutton(af, text="Start automatically when the previous line ends",
+                        variable=self.var_auto).pack(side="left")
+        ttk.Label(af, text="     or at PowerPoint slide").pack(side="left")
+        ttk.Entry(af, textvariable=self.var_slide, width=5).pack(side="left", padx=(6, 0))
         ttk.Label(ed, text="Color").grid(row=4, column=0, sticky="w", pady=(6, 0))
         cf = ttk.Frame(ed)
         cf.grid(row=4, column=1, columnspan=3, sticky="w", padx=6, pady=(6, 0))
@@ -344,6 +397,13 @@ class App:
         self.line_swatch.pack(side="left")
         ttk.Button(cf, text="Use default", command=lambda: self._line_color_set(None)).pack(
             side="left", padx=6)
+        bf = ttk.Frame(ed)
+        bf.grid(row=4, column=3, sticky="e", pady=(6, 0))
+        b = ttk.Checkbutton(bf, text="Use the time bank", variable=self.var_use_bank)
+        b.pack(side="right")
+        Tooltip(b, "When this line starts it takes the whole time bank:\n"
+                   "saved time makes it longer, a deficit makes it shorter\n"
+                   "(never below the minimum share). Handy for a closing discussion.")
         ttk.Label(ed, text="Warn at").grid(row=5, column=0, sticky="w", pady=(6, 0))
         wf = ttk.Frame(ed)
         wf.grid(row=5, column=1, columnspan=3, sticky="w", padx=6, pady=(6, 0))
@@ -356,7 +416,7 @@ class App:
         self.lbl_ed_error.grid(row=6, column=0, columnspan=4, sticky="w", pady=(6, 0))
         ed.columnconfigure(3, weight=1)
         for var in (self.var_label, self.var_kind, self.var_length, self.var_auto,
-                    self.var_warn, self.var_crit):
+                    self.var_warn, self.var_crit, self.var_slide, self.var_use_bank):
             var.trace_add("write", self._on_editor_change)
 
     # ------------------------------------------------------------ display
@@ -464,8 +524,8 @@ class App:
         v = self._dvar("click_through", tk.BooleanVar)
         ttk.Checkbutton(pos, text="Lock overlay (clicks go through to the slides)",
                         variable=v).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        v = self._dvar("hide_when_idle", tk.BooleanVar)
-        ttk.Checkbutton(pos, text="Hide overlay until the first line starts",
+        v = self._dvar("show_when_stopped", tk.BooleanVar)
+        ttk.Checkbutton(pos, text="Show overlay while stopped (not only when started)",
                         variable=v).grid(row=4, column=0, columnspan=2, sticky="w")
         ttk.Label(pos, text="Tip: drag the overlay with the mouse; Ctrl + mouse wheel "
                             "on the overlay changes its size.",
@@ -489,9 +549,11 @@ class App:
         self.lbl_display_error = ttk.Label(tab, text="", style="Error.TLabel")
         self.lbl_display_error.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
-    def _dvar(self, attr, var_type, to_ui=None, from_ui=None):
+    def _dvar(self, attr, var_type, to_ui=None, from_ui=None, target="display"):
+        """A settings widget variable bound to config.<target>.<attr>."""
         var = var_type()
-        self.dvars[attr] = (var, to_ui, from_ui)
+        key = attr if target == "display" else "%s.%s" % (target, attr)
+        self.dvars[key] = (var, to_ui, from_ui, target, attr)
 
         def changed(*_):
             if self._loading:
@@ -500,24 +562,105 @@ class App:
                 raw = var.get()
                 value = from_ui(raw) if from_ui else raw
             except (ValueError, KeyError, tk.TclError):
+                self.set_status("Invalid value for %s" % attr.replace("_", " "))
                 self.lbl_display_error.configure(text="Invalid value for %s" %
                                                  attr.replace("_", " "))
                 return
             self.lbl_display_error.configure(text="")
-            self._set_display(attr, value)
+            self._set_setting(target, attr, value)
         var.trace_add("write", changed)
         return var
 
     def _set_display(self, attr, value):
-        d = self.config.display
-        if getattr(d, attr) == value:
+        self._set_setting("display", attr, value)
+
+    def _set_setting(self, target, attr, value):
+        obj = getattr(self.config, target)
+        if getattr(obj, attr) == value:
             return
-        setattr(d, attr, value)
-        self.overlay.refresh()
-        self.preview._key = None
-        if attr == "click_through":
-            self._update_buttons(force=True)
+        setattr(obj, attr, value)
+        if target == "display":
+            self.overlay.refresh()
+            self.preview._key = None
+            if attr == "click_through":
+                self._update_buttons(force=True)
+        elif target == "bank":
+            self.engine.lines_changed()
+        elif target == "triggers" and attr == "powerpoint":
+            self._apply_triggers()
         self.mark_dirty()
+
+    # ------------------------------------------------------- time & triggers
+    def _build_time_tab(self):
+        tab = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(tab, text="Time & triggers")
+        tab.columnconfigure(0, weight=1)
+
+        bank = ttk.LabelFrame(tab, text="Time bank", padding=8)
+        bank.grid(row=0, column=0, sticky="nsew", pady=(0, 6))
+        ttk.Label(bank, wraplength=760, justify="left", foreground="#444", text=(
+            "The bank compares each finished line with its planned length: time saved "
+            "goes in (+), overruns go out (\u2212). Overtime of the running line counts "
+            "immediately.")).grid(row=0, column=0, columnspan=3, sticky="w")
+        v = self._dvar("mode", tk.StringVar, target="bank")
+        for r, (mode, text) in enumerate((
+                (BANK_SHOW, "Only show it. \u201cUse bank\u201d gives the bank to the "
+                            "current line; lines ticked \u201cUse the time bank\u201d "
+                            "take it automatically."),
+                (BANK_SHORTEN, "Absorb deficits: shorten all upcoming countdowns "
+                               "proportionally."),
+                (BANK_NEXT, "Absorb deficits: take them from the next countdown first.")),
+                start=1):
+            ttk.Radiobutton(bank, text=text, value=mode, variable=v).grid(
+                row=r, column=0, columnspan=3, sticky="w", pady=1)
+        mf = ttk.Frame(bank)
+        mf.grid(row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(mf, text="Never shorten a line below").pack(side="left")
+        v = self._dvar("min_share", tk.StringVar, target="bank",
+                       to_ui=lambda x: str(int(round(x * 100))),
+                       from_ui=lambda s_: max(0, min(100, int(s_))) / 100.0)
+        ttk.Spinbox(mf, from_=0, to=100, increment=10, width=5, textvariable=v).pack(
+            side="left", padx=6)
+        ttk.Label(mf, text="% of its planned length").pack(side="left")
+        v = self._dvar("show_bank", tk.BooleanVar)
+        ttk.Checkbutton(bank, text="Show the bank on the overlay", variable=v).grid(
+            row=5, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        endf = ttk.LabelFrame(tab, text="End time", padding=8)
+        endf.grid(row=1, column=0, sticky="nsew", pady=(0, 6))
+        ttk.Label(endf, foreground="#444", text=(
+            "Set the meeting's real clock times in Agenda \u2192 Starts at / Ends at. "
+            "Starting later than planned puts the delay into the time bank.\n"
+            "Without a start time, the plan starts at the end time minus the agenda.")).grid(
+            row=0, column=0, sticky="w")
+        v = self._dvar("show_end_time", tk.BooleanVar)
+        ttk.Checkbutton(endf, text="Show the time left until the end time on the overlay "
+                                   "(turns red when the agenda no longer fits)",
+                        variable=v).grid(row=1, column=0, sticky="w", pady=(4, 0))
+
+        ppt = ttk.LabelFrame(tab, text="PowerPoint slide triggers", padding=8)
+        ppt.grid(row=2, column=0, sticky="nsew")
+        v = self._dvar("powerpoint", tk.BooleanVar, target="triggers")
+        ttk.Checkbutton(ppt, text="Follow the running PowerPoint slideshow",
+                        variable=v).grid(row=0, column=0, columnspan=2, sticky="w")
+        self.lbl_ppt = ttk.Label(ppt, text="", foreground="#1F618D")
+        self.lbl_ppt.grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 4))
+        ttk.Label(ppt, text="When the slideshow ends:").grid(row=2, column=0, sticky="w")
+        v = self._dvar("on_show_end", tk.StringVar, target="triggers",
+                       to_ui=lambda a: SHOW_END_NAMES[a],
+                       from_ui=lambda t: {n: k for k, n in SHOW_END_NAMES.items()}[t])
+        ttk.Combobox(ppt, textvariable=v, state="readonly", width=28,
+                     values=[SHOW_END_NAMES[a] for a in SHOW_END_ACTIONS]).grid(
+            row=2, column=1, sticky="w", padx=6)
+        ttk.Label(ppt, wraplength=760, justify="left", foreground="#444", text=(
+            "Two ways to connect slides and agenda:\n"
+            "\u2022 Give a line a slide number (Agenda \u2192 \u201cor at PowerPoint "
+            "slide\u201d). Reaching that slide starts the line.\n"
+            "\u2022 Write a tag into a slide\u2019s speaker notes: [timer: next], "
+            "[timer: Q&A] (a line label), [timer: line 3], [timer: start], "
+            "[timer: pause] or [timer: stop].\n"
+            "Triggers only move forward: going back a slide never restarts an earlier "
+            "item.")).grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
     # ------------------------------------------------------------ hotkeys
     def _build_hotkey_tab(self):
@@ -587,9 +730,11 @@ class App:
         try:
             self.var_title.set(self.config.title)
             d = self.config.display
-            for attr, (var, to_ui, _) in self.dvars.items():
-                value = getattr(d, attr)
+            for var, to_ui, _, target, attr in self.dvars.values():
+                value = getattr(getattr(self.config, target), attr)
                 var.set(to_ui(value) if to_ui else value)
+            self.var_end.set(self.config.end_time or "")
+            self.var_start.set(self.config.start_time or "")
             for sw in self.swatches:
                 sw.refresh()
             for action, var in self.hk_vars.items():
@@ -619,6 +764,43 @@ class App:
         self.config.title = self.var_title.get()
         self.mark_dirty()
 
+    def _on_start_time(self, *_):
+        if self._loading:
+            return
+        try:
+            value = parse_clock(self.var_start.get())
+        except ValueError:
+            self.set_status("Start time: use HH:MM, for example 14:00.")
+            return
+        if value != self.config.start_time:
+            self.config.start_time = value
+            self.set_status("Planned start: %s" % (value or "end time minus the agenda"))
+            self.mark_dirty()
+
+    def _start_offset(self, index):
+        """Seconds the agenda (entered at line `index`) starts early (+) or
+        late (-) compared to the plan; None if there is no plan."""
+        lines = self.config.lines
+        before = sum(l.duration for l in lines[:index])
+        if self.config.start_time:
+            return seconds_until(self.config.start_time) + before
+        if self.config.end_time:
+            return seconds_until(self.config.end_time) - sum(l.duration for l in lines) + before
+        return None
+
+    def _on_end_time(self, *_):
+        if self._loading:
+            return
+        try:
+            value = parse_clock(self.var_end.get())
+        except ValueError:
+            self.set_status("End time: use HH:MM, for example 15:30.")
+            return
+        if value != self.config.end_time:
+            self.config.end_time = value
+            self.set_status("Meeting end time: %s" % (value or "none"))
+            self.mark_dirty()
+
     # ------------------------------------------------------------- the tree
     def _refresh_tree(self, select="keep"):
         if select == "keep":
@@ -643,8 +825,11 @@ class App:
         else:
             kind = "Timer"
             length = format_mmss(line.duration) if line.duration else "open"
+        if line.use_bank and line.has_end:
+            length += " \u00B1"
         start = "after previous" if line.auto else "manually"
-        return (marker + str(i + 1), line.label, kind, length, start, line.color or "default")
+        return (marker + str(i + 1), line.label, kind, length, start,
+                line.slide or "", line.color or "default")
 
     def _row_tags(self, i):
         if i != self.engine.index:
@@ -686,9 +871,12 @@ class App:
                 self.var_auto.set(line.auto)
                 self.var_warn.set(format_mmss(line.warn) if line.warn is not None else "")
                 self.var_crit.set(format_mmss(line.critical) if line.critical is not None else "")
+                self.var_slide.set(str(line.slide) if line.slide else "")
+                self.var_use_bank.set(line.use_bank)
                 self._update_length_label(line.kind)
             else:
-                for var in (self.var_label, self.var_length, self.var_warn, self.var_crit):
+                for var in (self.var_label, self.var_length, self.var_warn, self.var_crit,
+                            self.var_slide):
                     var.set("")
             self.line_swatch.refresh()
             self.lbl_ed_error.configure(text="")
@@ -719,6 +907,7 @@ class App:
         line.kind = self.var_kind.get()
         self._update_length_label(line.kind)
         line.start = START_AUTO if self.var_auto.get() else START_MANUAL
+        line.use_bank = bool(self.var_use_bank.get())
         try:
             text = self.var_length.get()
             line.duration = parse_duration(text) if text.strip() else 0
@@ -730,6 +919,14 @@ class App:
                 setattr(line, attr, parse_duration(text) if text else None)
             except ValueError:
                 errors.append(attr)
+        text = self.var_slide.get().strip()
+        try:
+            slide = int(text) if text else None
+            if slide is not None and slide < 1:
+                raise ValueError
+            line.slide = slide
+        except ValueError:
+            errors.append("slide")
         self.lbl_ed_error.configure(
             text=("Cannot read: " + ", ".join(errors) + " (use M:SS, e.g. 4:30)") if errors else "")
         self._line_edited()
@@ -770,7 +967,8 @@ class App:
             return
         src = self.config.lines[i]
         copy_ = Line(src.label, src.kind, src.duration, src.start, src.color,
-                     src.warn, src.critical)
+                     src.warn, src.critical,   # slide trigger is not copied
+                     use_bank=src.use_bank)
         self.config.lines.insert(i + 1, copy_)
         self._after_structure_change(i + 1)
 
@@ -827,6 +1025,18 @@ class App:
         self.engine.command(action, *args)
 
     def _on_engine_event(self, name, engine):
+        if name == "agenda_start":
+            offset = self._start_offset(engine.index)
+            if offset is not None and abs(offset) < 3 * 3600:
+                offset = int(round(offset))
+                engine.start_offset = float(offset)
+                if offset < -1:
+                    self.set_status("Started %s late: time bank %s" % (
+                        format_mmss(int(-offset)), signed(offset)))
+                elif offset > 1:
+                    self.set_status("Started %s early: time bank %s" % (
+                        format_mmss(int(offset)), signed(offset)))
+            return
         if name in ("warn", "critical", "end") and self.config.display.sound:
             sound.play(name, self.root)
         if name == "advance":
@@ -841,27 +1051,53 @@ class App:
                 self.do(action)
         except Exception:
             pass
+        self._poll_powerpoint()
         t = time.monotonic()
         snap = self.engine.tick()
         d = self.config.display
-        idle_hidden = d.hide_when_idle and not snap.running and not snap.started
-        self.overlay.render(snap, t, idle_hidden=idle_hidden)
+        snap.info, snap.info_alert = self._info_line(snap)
+        self.overlay.render(snap, t)
         self.preview.scale = min(1.0, 56.0 / max(1, d.font_size))
         self.preview.render(snap, d, t)
         self._update_info(snap)
         self.root.after(TICK_MS, self._tick)
+
+    def _end_status(self, snap):
+        """(seconds until the end time, seconds the agenda still needs) or None."""
+        if not self.config.end_time:
+            return None
+        return seconds_until(self.config.end_time), snap.agenda_left
+
+    def _info_line(self, snap):
+        """Small extra line on the overlay: time to the end clock, time bank."""
+        d = self.config.display
+        parts, alert = [], False
+        end = self._end_status(snap)
+        if d.show_end_time and end:
+            left, needed = end
+            if left >= 0:
+                parts.append("until %s: %s" % (self.config.end_time,
+                                               format_mmss(int(left))))
+            else:
+                parts.append("%s +%s" % (self.config.end_time, format_mmss(int(-left))))
+            alert = alert or left < needed - 0.5
+        if d.show_bank and abs(snap.bank) >= 1:
+            parts.append("bank %s" % signed(snap.bank))
+            alert = alert or snap.bank < 0
+        return "  \u00B7  ".join(parts), alert
 
     def _update_buttons(self, force=False):
         running = self.engine.running
         started = self.engine.elapsed > 0
         b = self.buttons["toggle"]
         b.configure(text="\u23F8 Pause" if running else ("\u25B6 Resume" if started else "\u25B6 Start"))
+        self.buttons["stop"].configure(state="normal" if self.engine.active else "disabled")
         d = self.config.display
         self.buttons["show"].configure(text="Hide overlay" if d.visible else "Show overlay")
         self.buttons["lock"].configure(text="Unlock overlay" if d.click_through else "Lock overlay")
 
     def _update_info(self, snap):
-        ui_key = (snap.index, snap.running, snap.count, snap.started)
+        ui_key = (snap.index, snap.running, snap.count, snap.started, snap.active)
         if ui_key != self._last_ui:
             self._last_ui = ui_key
             self._update_buttons()
@@ -872,12 +1108,15 @@ class App:
         self._last_info = now
         if snap.index < 0:
             self.lbl_line.configure(text="No lines yet: add one in the agenda below")
-            self.lbl_state.configure(text="")
-            self.lbl_next.configure(text="")
-            self.lbl_agenda.configure(text="")
+            for lbl in (self.lbl_state, self.lbl_next, self.lbl_agenda, self.lbl_end,
+                        self.lbl_bank):
+                lbl.configure(text="")
             return
         self.lbl_line.configure(text="%d / %d   %s" % (snap.index + 1, snap.count, snap.label))
-        if snap.running:
+        if not snap.active:
+            state = "Stopped (overlay hidden)" if not self.config.display.show_when_stopped \
+                else "Stopped"
+        elif snap.running:
             state = "Running"
         elif snap.started:
             state = "Paused"
@@ -885,20 +1124,100 @@ class App:
             state = "Ready"
         if snap.phase in PHASE_NAMES and (snap.running or snap.started):
             state += " \u2013 " + PHASE_NAMES[snap.phase]
-        self.lbl_state.configure(text="%s   %s" % (state, snap.text))
+        text = "%s   %s" % (state, snap.text)
+        if snap.has_end and snap.length != snap.planned:
+            text += "   (length %s \u2192 %s)" % (format_mmss(snap.planned),
+                                                format_mmss(snap.length))
+        self.lbl_state.configure(text=text)
         lines = self.config.lines
         if snap.index + 1 < len(lines):
             nxt = lines[snap.index + 1]
             how = "starts automatically" if nxt.auto else "start manually"
+            if nxt.slide:
+                how += " or at slide %d" % nxt.slide
+            if nxt.use_bank and nxt.has_end:
+                how += ", uses the bank"
             self.lbl_next.configure(text="Next: %s (%s, %s)" % (
                 nxt.label, format_mmss(nxt.duration) if nxt.has_end else "open", how))
         else:
             self.lbl_next.configure(text="Next: \u2013 (last line)")
         total = sum(l.duration for l in lines)
         end = time.localtime(now + snap.agenda_left)
-        self.lbl_agenda.configure(text="Agenda %s total, %s left, ends \u2248 %s" % (
+        self.lbl_agenda.configure(text="Agenda %s total, %s left, plan ends \u2248 %s" % (
             format_mmss(total), format_mmss(int(round(snap.agenda_left))),
             time.strftime("%H:%M", end)))
+        status = self._end_status(snap)
+        if status:
+            left, needed = status
+            if left < 0:
+                msg = "End time %s passed %s ago" % (self.config.end_time,
+                                                      format_mmss(int(-left)))
+                color = "#C0392B"
+            else:
+                diff = left - needed
+                msg = "Until %s: %s left, the agenda needs %s" % (
+                    self.config.end_time, format_mmss(int(left)), format_mmss(int(needed)))
+                if diff < -0.5:
+                    msg += " (%s too much)" % format_mmss(int(round(-diff)))
+                    color = "#C0392B"
+                else:
+                    msg += " (%s to spare)" % format_mmss(int(diff))
+                    color = "#1E8449"
+            self.lbl_end.configure(text=msg, foreground=color)
+        else:
+            self.lbl_end.configure(text="No end time set (Agenda \u2192 Ends at)",
+                                   foreground="#888")
+        bank = snap.bank
+        if abs(bank) < 1:
+            self.lbl_bank.configure(text="Time bank: on plan", foreground="#444")
+        else:
+            mode = self.config.bank.mode
+            hint = {BANK_SHOW: "\u201cUse bank\u201d gives it to the current line",
+                    BANK_SHORTEN: "deficits shorten the upcoming countdowns",
+                    BANK_NEXT: "deficits are taken from the next countdown"}[mode]
+            if bank > 0 and mode != BANK_SHOW:
+                hint = "\u201cUse bank\u201d gives it to the current line"
+            self.lbl_bank.configure(text="Time bank: %s  (%s)" % (signed(bank), hint),
+                                    foreground="#C0392B" if bank < 0 else "#1E8449")
+
+    # ============================================================ triggers
+    def _apply_triggers(self):
+        if self.config.triggers.powerpoint and powerpoint.AVAILABLE:
+            self.ppt.start()
+        elif self.ppt.running:
+            self.ppt.stop()
+        self.router.reset()
+        self._update_ppt_status()
+
+    def _update_ppt_status(self):
+        if not hasattr(self, "lbl_ppt"):
+            return
+        if not powerpoint.AVAILABLE:
+            text = powerpoint.UNAVAILABLE_REASON
+        elif not self.config.triggers.powerpoint:
+            text = "Slide triggers are off."
+        else:
+            text = self.ppt.status
+        self.lbl_ppt.configure(text=text)
+
+    def _poll_powerpoint(self):
+        while True:
+            try:
+                event = self.ppt.events.get_nowait()
+            except Exception:
+                break
+            if not self.config.triggers.powerpoint:
+                continue
+            if event[0] == "status":
+                self._update_ppt_status()
+            elif event[0] == "slide":
+                _, number, notes, name = event
+                done = self.router.on_slide(number, notes)
+                if done:
+                    self.set_status("Slide %d: %s" % (number, ", ".join(done)))
+            elif event[0] == "end":
+                done = self.router.on_show_end(self.config.triggers.on_show_end)
+                self.set_status("Slideshow ended" + (": " + ", ".join(done) if done else "."))
 
     # ============================================================== files
     def mark_dirty(self, autosave_only=False):
@@ -947,12 +1266,14 @@ class App:
         self.engine.set_config(cfg)
         self._load_into_ui()
         self._register_hotkeys(show_errors=False)
+        self._apply_triggers()
         self._autosave()
 
     def new_file(self):
         if not self._confirm_discard():
             return
-        cfg = Config(display=self.config.display, hotkeys=self.config.hotkeys)
+        cfg = Config(display=self.config.display, hotkeys=self.config.hotkeys,
+                     bank=self.config.bank, triggers=self.config.triggers)
         cfg.lines = [Line("Item 1", COUNTDOWN, 300)]
         self._set_config(cfg, None)
         self.set_status("New agenda.")
@@ -1025,7 +1346,7 @@ class App:
         self._loading = True
         try:
             for attr in ("anchor", "margin_x", "margin_y", "font_size"):
-                var, to_ui, _ = self.dvars[attr]
+                var, to_ui = self.dvars[attr][:2]
                 value = getattr(d, attr)
                 var.set(to_ui(value) if to_ui else value)
             self._fill_monitors()
@@ -1056,12 +1377,14 @@ class App:
             "1. Build the agenda: one line per item, countdown or timer.\n"
             "   'Start automatically' chains a line to the one before it.\n"
             "2. Start the first line. The overlay floats above PowerPoint.\n"
+            "   Stop resets the line and hides the overlay until you start again.\n"
             "3. When a countdown nears its end it turns amber, then pulses red,\n"
             "   then flashes and counts the overtime (+0:45) until you go on.\n\n"
             "Hotkeys (work while PowerPoint has focus):\n%s\n\n"
             "Drag the overlay to move it, Ctrl + mouse wheel to resize it.\n"
             "Lock it to let clicks pass through to the slides.\n"
-            "File > Save writes the agenda and display settings as JSON.") % keys,
+            "Time & triggers: time bank, end time and PowerPoint slide triggers.\n"
+            "File > Save writes the agenda and all settings as JSON.") % keys,
             parent=self.root)
 
     def quit(self):
@@ -1069,6 +1392,7 @@ class App:
             return
         self._autosave()
         self.hotkeys.stop()
+        self.ppt.stop()
         self.overlay.destroy()
         self.root.destroy()
 

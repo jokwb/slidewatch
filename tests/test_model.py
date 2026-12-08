@@ -33,6 +33,7 @@ class ModelTests(unittest.TestCase):
         cfg = default_config()
         cfg.lines[0].color = "#00FF00"
         cfg.lines[1].warn = 90
+        cfg.lines[3].use_bank = True
         cfg.display.style = "ring+digits"
         cfg.display.warn_at = 150
         with tempfile.TemporaryDirectory() as tmp:
@@ -42,6 +43,8 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(loaded.to_json(), cfg.to_json())
         self.assertEqual(loaded.lines[0].color, "#00FF00")
         self.assertEqual(loaded.display.warn_at, 150)
+        self.assertTrue(loaded.lines[3].use_bank)
+        self.assertFalse(loaded.lines[2].use_bank)
 
     def test_lenient_import(self):
         cfg = Config.from_json([

@@ -7,6 +7,7 @@
     { "label": "Round of updates", "type": "countdown", "duration": "10:00", "start": "auto" },
     { "label": "Main topic",       "type": "countdown", "duration": "20:00", "start": "manual", "warn": "5:00", "critical": "1:00" },
     { "label": "Q&A",              "type": "countdown", "duration": "5:00",  "start": "auto", "color": "#7FD1FF" },
+    { "label": "Discussion",       "type": "countdown", "duration": "10:00", "start": "manual", "use_bank": true },
     { "label": "Open end",         "type": "timer",     "duration": "0:00",  "start": "manual" }
   ],
   "display": {

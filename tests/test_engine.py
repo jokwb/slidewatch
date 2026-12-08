@@ -1,7 +1,8 @@
 import unittest
 
 from timekeeper.engine import Engine, NORMAL, WARN, CRITICAL, OVERTIME
-from timekeeper.model import Config, Line, COUNTDOWN, TIMER, START_AUTO, START_MANUAL
+from timekeeper.model import (Config, Line, COUNTDOWN, TIMER, START_AUTO, START_MANUAL,
+                              BANK_SHOW, BANK_NEXT, BANK_SHORTEN)
 
 
 class FakeClock:
@@ -22,7 +23,8 @@ def make(lines, **display):
     clock = FakeClock()
     eng = Engine(cfg, clock=clock)
     events = []
-    eng.add_listener(lambda name, e: events.append(name) if name != "changed" else None)
+    eng.add_listener(lambda name, e: events.append(name)
+                     if name not in ("changed", "agenda_start") else None)
     return eng, clock, events
 
 
@@ -94,6 +96,7 @@ class EngineTests(unittest.TestCase):
 
     def test_next_keeps_running_state(self):
         eng, clock, _ = make([Line("A", COUNTDOWN, 60), Line("B", COUNTDOWN, 60)])
+        eng.config.bank.mode = BANK_SHOW
         eng.command("next")
         self.assertEqual((eng.index, eng.running), (1, False))
         eng.command("previous")
@@ -192,6 +195,136 @@ class EngineTests(unittest.TestCase):
         eng, _, _ = make([])
         with self.assertRaises(ValueError):
             eng.command("explode")
+
+
+class StopTests(unittest.TestCase):
+    def test_stop_makes_inactive(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 60)])
+        self.assertFalse(eng.tick().active)          # nothing shown at launch
+        eng.command("start")
+        clock.advance(10)
+        self.assertTrue(eng.tick().active)
+        eng.command("pause")
+        self.assertTrue(eng.tick().active)           # paused stays visible
+        eng.command("stop")
+        s = eng.tick()
+        self.assertEqual((s.active, s.running, s.text), (False, False, "1:00"))
+        eng.command("toggle")
+        self.assertTrue(eng.tick().active)
+
+
+class BankTests(unittest.TestCase):
+    def run_line(self, eng, clock, seconds):
+        eng.command("start")
+        clock.advance(seconds)
+        eng.tick()
+        eng.command("next")
+
+    def test_show_mode_is_default_and_only_reports(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 60), Line("B", COUNTDOWN, 120)])
+        self.assertEqual(eng.config.bank.mode, BANK_SHOW)
+        eng.command("start")
+        clock.advance(75)
+        self.assertAlmostEqual(eng.tick().bank, -15)  # live overtime counts at once
+        eng.command("next")
+        s = eng.tick()
+        self.assertEqual((s.length, s.text), (120, "2:00"))
+        self.assertAlmostEqual(s.bank, -15)
+
+    def test_shorten_spreads_deficit(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 60), Line("B", COUNTDOWN, 120),
+                              Line("C", COUNTDOWN, 240), Line("T", TIMER, 0)])
+        eng.config.bank.mode = BANK_SHORTEN
+        self.run_line(eng, clock, 90)                # 30 s over
+        s = eng.tick()
+        self.assertEqual((s.index, s.length), (1, 110))   # 30 * 120/360
+        self.assertAlmostEqual(s.bank, -20)
+        clock.advance(110)                           # B exactly on its new time
+        eng.tick()
+        eng.command("next")
+        s = eng.tick()
+        self.assertEqual((s.index, s.length), (2, 220))
+        self.assertAlmostEqual(s.bank, 0)            # meeting is back on plan
+
+    def test_shorten_respects_minimum_share(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 60), Line("B", COUNTDOWN, 100)])
+        eng.config.bank.mode = BANK_SHORTEN
+        self.run_line(eng, clock, 600)
+        s = eng.tick()
+        self.assertEqual(s.length, 50)
+
+    def test_next_mode_takes_from_next_line(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 60), Line("B", COUNTDOWN, 120),
+                              Line("C", COUNTDOWN, 240)])
+        eng.config.bank.mode = BANK_NEXT
+        self.run_line(eng, clock, 90)
+        self.assertEqual(eng.tick().length, 90)
+
+    def test_savings_are_kept_and_can_be_given(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 60), Line("B", COUNTDOWN, 120)])
+        self.run_line(eng, clock, 40)
+        s = eng.tick()
+        self.assertEqual(s.length, 120)              # savings never extend by themselves
+        self.assertAlmostEqual(s.bank, 20)
+        eng.command("use_bank")
+        s = eng.tick()
+        self.assertEqual((s.length, s.text), (140, "2:20"))
+        self.assertAlmostEqual(s.bank, 0)
+
+    def test_auto_advance_records_planned_length(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 10), Line("B", COUNTDOWN, 10, START_AUTO)])
+        eng.command("start")
+        clock.advance(13)
+        s = eng.tick()
+        self.assertEqual((s.index, s.length), (1, 10))
+        self.assertAlmostEqual(s.bank, 0)
+
+    def test_late_start_makes_bank_negative(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 60), Line("B", COUNTDOWN, 120)])
+        starts = []
+
+        def on_event(name, e):
+            if name == "agenda_start":
+                starts.append(e.index)
+                e.start_offset = -240          # the console: started 4 min late
+        eng.add_listener(on_event)
+        eng.command("start")
+        self.assertAlmostEqual(eng.tick().bank, -240)
+        eng.command("pause")
+        eng.command("start")
+        self.assertEqual(starts, [0])           # only the first start counts
+        eng.config.bank.mode = BANK_SHORTEN
+        self.run_line(eng, clock, 60)
+        s = eng.tick()
+        self.assertEqual(s.length, 60)          # late start is absorbed too (min 50%)
+        eng.command("reset_all")
+        self.assertAlmostEqual(eng.tick().bank, 0)
+
+    def test_use_bank_line_takes_savings(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 600), Line("B", COUNTDOWN, 300),
+                              Line("Discussion", COUNTDOWN, 600, use_bank=True)])
+        self.run_line(eng, clock, 480)               # 2:00 saved
+        self.assertEqual(eng.tick().length, 300)     # normal lines stay as planned
+        self.run_line(eng, clock, 270)               # another 0:30 saved
+        s = eng.tick()
+        self.assertEqual((s.index, s.length, s.text), (2, 750, "12:30"))
+        self.assertAlmostEqual(s.bank, 0)            # the bank went into the line
+
+    def test_use_bank_line_absorbs_deficit_down_to_minimum(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 300),
+                              Line("Discussion", COUNTDOWN, 600, use_bank=True)])
+        self.run_line(eng, clock, 422)               # 2:02 over -> cut 2:00 (5 s steps)
+        self.assertEqual(eng.tick().length, 480)
+        eng.command("reset_all")
+        self.run_line(eng, clock, 1200)              # 15 min over -> at most 50 %
+        self.assertEqual(eng.tick().length, 300)
+
+    def test_reset_all_clears_bank(self):
+        eng, clock, _ = make([Line("A", COUNTDOWN, 60), Line("B", COUNTDOWN, 120)])
+        self.run_line(eng, clock, 90)
+        eng.command("reset_all")
+        s = eng.tick()
+        self.assertEqual((s.index, s.bank, s.active), (0, 0, False))
 
 
 if __name__ == "__main__":
