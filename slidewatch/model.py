@@ -297,7 +297,7 @@ class Config:
 
     def to_json(self):
         return {
-            "app": "timekeeper",
+            "app": "slidewatch",
             "version": FORMAT_VERSION,
             "title": self.title,
             "start_time": self.start_time,

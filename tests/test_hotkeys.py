@@ -1,9 +1,9 @@
 import unittest
 
-from timekeeper.winapi import parse_hotkey, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN
-from timekeeper.overlay import anchor_position, anchor_from_position
-from timekeeper.model import Display
-from timekeeper.winapi import Monitor
+from slidewatch.winapi import parse_hotkey, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN
+from slidewatch.overlay import anchor_position, anchor_from_position
+from slidewatch.model import Display
+from slidewatch.winapi import Monitor
 
 
 class HotkeyParseTests(unittest.TestCase):

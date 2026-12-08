@@ -1,5 +1,5 @@
 [project]
-name = "timekeeper"
+name = "slidewatch"
 dynamic = ["version"]
 description = "A minimal meeting timer that floats over your slides"
 readme = "README.md"
@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.scripts]
-timekeeper = "timekeeper.console:main"
+slidewatch = "slidewatch.console:main"
 
 [dependency-groups]
 # uv sync --group build   -> everything needed for build.bat / the exe
@@ -23,7 +23,7 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
-path = "timekeeper/__init__.py"
+path = "slidewatch/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["timekeeper"]
+packages = ["slidewatch"]

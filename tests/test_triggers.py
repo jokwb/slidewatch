@@ -1,8 +1,8 @@
 import unittest
 
-from timekeeper.engine import Engine
-from timekeeper.model import Config, Line, COUNTDOWN, BANK_SHOW
-from timekeeper.triggers import SlideRouter, parse_notes
+from slidewatch.engine import Engine
+from slidewatch.model import Config, Line, COUNTDOWN, BANK_SHOW
+from slidewatch.triggers import SlideRouter, parse_notes
 from tests.test_engine import FakeClock
 
 

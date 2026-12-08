@@ -1,10 +1,10 @@
 import unittest
 
-from timekeeper.screens import (parse_geometry, fit_window, title_bar_visible,
+from slidewatch.screens import (parse_geometry, fit_window, title_bar_visible,
                                 monitors_signature)
-from timekeeper.winapi import Monitor
-from timekeeper.overlay import anchor_position
-from timekeeper.model import Display
+from slidewatch.winapi import Monitor
+from slidewatch.overlay import anchor_position
+from slidewatch.model import Display
 
 LAPTOP = Monitor(0, 0, 1920, 1080, True, work=(0, 0, 1920, 1040))
 OFFICE_LEFT = Monitor(-2560, 0, 2560, 1440, False, work=(-2560, 0, 2560, 1400))

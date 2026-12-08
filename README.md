@@ -1,4 +1,4 @@
-# Timekeeper
+# <img src="slidewatch/assets/slidewatch.png" width="40" align="top" alt=""> Slidewatch
 
 A deliberately small meeting timer for Windows. It draws **only the time**, with no
 window or frame around it, on top of whatever is on screen, such as a
@@ -33,7 +33,7 @@ controls.
 - **Styles:** digits, ring, or ring + digits. The ring is a disc whose transparent
   wedge grows clockwise as the time runs out. There's also an optional thin
   progress line and the line's label.
-- **Start, pause, stop:** Timekeeper starts *stopped*, so nothing is drawn until
+- **Start, pause, stop:** Slidewatch starts *stopped*, so nothing is drawn until
   you start a line. **Stop** resets the current line and hides the overlay again.
   A paused timer stays visible but dimmed.
 - **End time:** set the meeting's real end time (for example `15:30`). The console
@@ -65,9 +65,9 @@ controls.
 
 ### Option A: download the exe (no Python needed)
 
-Every push builds `Timekeeper.exe` on GitHub Actions:
+Every push builds `Slidewatch.exe` on GitHub Actions:
 **Actions → "Test and build Windows exe" → latest run → Artifacts →
-`Timekeeper-windows`**. Unzip it and run `Timekeeper.exe`. It's a single portable
+`Slidewatch-windows`**. Unzip it and run `Slidewatch.exe`. It's a single portable
 file that needs no installation.
 
 If you push a tag such as `v1.0.0`, the exe is also attached to a GitHub release.
@@ -89,10 +89,10 @@ includes tkinter, and all dependencies from `uv.lock` in one step.
 
    ```bat
    uv sync --group build
-   uv run pyinstaller --noconfirm --clean timekeeper.spec
+   uv run pyinstaller --noconfirm --clean slidewatch.spec
    ```
 
-3. Your app is at `dist\Timekeeper.exe`. Copy it anywhere, for example onto a USB stick.
+3. Your app is at `dist\Slidewatch.exe`. Copy it anywhere, for example onto a USB stick.
 
 Without uv, `build.bat` falls back to pip. That needs Python 3.9 or newer from
 [python.org](https://www.python.org/downloads/), and does
@@ -104,8 +104,8 @@ With uv:
 
 ```bat
 uv sync
-uv run timekeeper
-uv run timekeeper examples\weekly-meeting.json
+uv run slidewatch
+uv run slidewatch examples\weekly-meeting.json
 ```
 
 `uv sync` creates `.venv` with Python 3.12 (from `.python-version`) and installs
@@ -167,10 +167,10 @@ Notes:
 
 ### Changing screens (office monitor, projector, meeting room)
 
-- When it starts, Timekeeper only reuses the saved console position if that
+- When it starts, Slidewatch only reuses the saved console position if that
   position is on one of the screens that are connected now. Otherwise the
   console opens in the middle of the main screen.
-- While it runs, Timekeeper checks the screens every two seconds. If a screen
+- While it runs, Slidewatch checks the screens every two seconds. If a screen
   is plugged in or removed, the overlay moves to the right screen, and a
   console that was on a removed screen comes back.
 - The overlay is always kept inside its screen. If its screen is gone, it goes
@@ -209,9 +209,9 @@ Set **Starts at** and **Ends at** in the Agenda tab (both optional, as `HH:MM`).
 
 ## PowerPoint slide triggers
 
-Timekeeper watches a running PowerPoint slideshow and can drive the timer from
+Slidewatch watches a running PowerPoint slideshow and can drive the timer from
 it. It needs Windows and the `pywin32` package, which is bundled in
-`Timekeeper.exe` and installed by `uv sync`. Without uv, install it with `pip install pywin32`.
+`Slidewatch.exe` and installed by `uv sync`. Without uv, install it with `pip install pywin32`.
 
 - **Slide numbers:** in the line editor, set *or at PowerPoint slide*. When the
   slideshow reaches that slide, the line starts.
@@ -229,8 +229,8 @@ it. It needs Windows and the `pywin32` package, which is bundled in
   start any line.
 - **Time & triggers → When the slideshow ends** decides what happens then: keep
   running, pause, or stop.
-- Timekeeper checks PowerPoint a few times per second, so it doesn't matter
-  whether PowerPoint is started before or after Timekeeper.
+- Slidewatch checks PowerPoint a few times per second, so it doesn't matter
+  whether PowerPoint is started before or after Slidewatch.
 
 ## JSON format
 
@@ -240,7 +240,7 @@ is optional. Missing keys use the defaults.
 
 ```json
 {
-  "app": "timekeeper",
+  "app": "slidewatch",
   "version": 1,
   "title": "Weekly team meeting",
   "start_time": "14:00",
@@ -322,14 +322,16 @@ is optional. Missing keys use the defaults.
 
 A bare JSON list of lines is accepted too. Examples are in [`examples/`](examples).
 
-The last session is saved to `%APPDATA%\Timekeeper\session.json`.
+The last session is saved to `%APPDATA%\Slidewatch\session.json`. Slidewatch
+used to be called Timekeeper, and its last session is carried over
+automatically.
 
 ## Project layout
 
 ```
 pyproject.toml, uv.lock project metadata and locked dependencies for uv
 run.py                  entry point (also used by PyInstaller)
-timekeeper/
+slidewatch/
   engine.py             timer logic (no GUI): commands, phases, auto-chaining, bank
   triggers.py           slide numbers / notes tags -> timer commands
   powerpoint.py         watches a running slideshow via COM (pywin32)
@@ -339,8 +341,11 @@ timekeeper/
   winapi.py             Win32 via ctypes: hotkeys, click-through, monitors, DPI
   sound.py              beeps
   timefmt.py            (M)M:SS parsing and formatting
+  screens.py            keeps windows on the screens that are connected
+  assets/               app icon (.ico with 16-256 px, .png)
+tools/make_icon.py      draws the icon (uv run --group dev python tools/make_icon.py)
 tests/                  unit tests + a GUI smoke test (run on Windows in CI)
-timekeeper.spec         PyInstaller recipe for the single-file exe
+slidewatch.spec         PyInstaller recipe for the single-file exe
 build.bat               one-click build
 ```
 

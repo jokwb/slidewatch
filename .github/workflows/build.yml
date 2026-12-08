@@ -38,15 +38,15 @@ jobs:
           path: smoke-screenshots
           if-no-files-found: ignore
 
-      - name: Build Timekeeper.exe
-        run: uv run pyinstaller --noconfirm --clean timekeeper.spec
+      - name: Build Slidewatch.exe
+        run: uv run pyinstaller --noconfirm --clean slidewatch.spec
 
       - name: Upload exe
         uses: actions/upload-artifact@v6
         with:
-          name: Timekeeper-windows
+          name: Slidewatch-windows
           path: |
-            dist/Timekeeper.exe
+            dist/Slidewatch.exe
             examples/*.json
 
       - name: Attach exe to release
@@ -56,5 +56,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --title "Timekeeper $GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/Timekeeper.exe examples/*.json --clobber
+            gh release create "$GITHUB_REF_NAME" --title "Slidewatch $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/Slidewatch.exe examples/*.json --clobber
