@@ -1,4 +1,6 @@
 # PyInstaller recipe: builds a single portable dist/Timekeeper.exe
+#   uv sync --group build && uv run pyinstaller --noconfirm --clean timekeeper.spec
+# or without uv:
 #   python -m pip install pyinstaller pywin32
 #   python -m PyInstaller --noconfirm --clean timekeeper.spec
 

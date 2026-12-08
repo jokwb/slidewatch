@@ -72,25 +72,54 @@ file that needs no installation.
 
 If you push a tag such as `v1.0.0`, the exe is also attached to a GitHub release.
 
-### Option B: build the exe yourself
+### Option B: build the exe yourself with uv (recommended)
 
-1. Install Python 3.9 or newer from [python.org](https://www.python.org/downloads/)
-   (tkinter is included).
-2. Double-click `build.bat`, or run:
+[uv](https://docs.astral.sh/uv/) installs the right Python version, which
+includes tkinter, and all dependencies from `uv.lock` in one step.
+
+1. Install uv once, in PowerShell:
+
+   ```powershell
+   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+
+   or with `winget install --id=astral-sh.uv -e`.
+2. In the project folder, double-click `build.bat` (it uses uv when it finds it),
+   or run:
 
    ```bat
-   python -m pip install pyinstaller pywin32
-   python -m PyInstaller --noconfirm --clean timekeeper.spec
+   uv sync --group build
+   uv run pyinstaller --noconfirm --clean timekeeper.spec
    ```
 
 3. Your app is at `dist\Timekeeper.exe`. Copy it anywhere, for example onto a USB stick.
 
+Without uv, `build.bat` falls back to pip. That needs Python 3.9 or newer from
+[python.org](https://www.python.org/downloads/), and does
+`pip install pyinstaller pywin32` followed by the same PyInstaller command.
+
 ### Option C: run from source
 
+With uv:
+
 ```bat
-python run.py
-python run.py examples\weekly-meeting.json
+uv sync
+uv run timekeeper
+uv run timekeeper examples\weekly-meeting.json
 ```
+
+`uv sync` creates `.venv` with Python 3.12 (from `.python-version`) and installs
+`pywin32` on Windows. The dependency groups are:
+
+| Command | Installs |
+|---------|----------|
+| `uv sync` | the app and `pywin32` (Windows only) |
+| `uv sync --group build` | + PyInstaller, for building the exe |
+| `uv sync --group dev` | + Pillow, for screenshots in the GUI smoke test |
+| `uv sync --all-groups` | everything |
+
+Without uv: `pip install pywin32` (optional, for the slide triggers), then
+`python run.py [agenda.json]`.
 
 The app also runs on macOS and Linux for development, but there the overlay
 has a black background, and global hotkeys and click-through are only
@@ -168,7 +197,7 @@ Set **Starts at** and **Ends at** in the Agenda tab (both optional, as `HH:MM`).
 
 Timekeeper watches a running PowerPoint slideshow and can drive the timer from
 it. It needs Windows and the `pywin32` package, which is bundled in
-`Timekeeper.exe`. When you run from source, install it with `pip install pywin32`.
+`Timekeeper.exe` and installed by `uv sync`. Without uv, install it with `pip install pywin32`.
 
 - **Slide numbers:** in the line editor, set *or at PowerPoint slide*. When the
   slideshow reaches that slide, the line starts.
@@ -284,6 +313,7 @@ The last session is saved to `%APPDATA%\Timekeeper\session.json`.
 ## Project layout
 
 ```
+pyproject.toml, uv.lock project metadata and locked dependencies for uv
 run.py                  entry point (also used by PyInstaller)
 timekeeper/
   engine.py             timer logic (no GUI): commands, phases, auto-chaining, bank
@@ -300,7 +330,8 @@ timekeeper.spec         PyInstaller recipe for the single-file exe
 build.bat               one-click build
 ```
 
-Run the tests with `python -m unittest discover -s tests -t .`.
+Run the tests with `uv run python -m unittest discover -s tests -t .`, and the
+GUI smoke test with `uv run --group dev python tests/smoke_gui.py`.
 
 ### Adding other triggers
 
