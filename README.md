@@ -70,7 +70,10 @@ Every push builds `Slidewatch.exe` on GitHub Actions:
 `Slidewatch-windows`**. Unzip it and run `Slidewatch.exe`. It's a single portable
 file that needs no installation.
 
-If you push a tag such as `v1.0.0`, the exe is also attached to a GitHub release.
+Releases: publish a release on GitHub (Releases → *Draft a new release* →
+new tag such as `v1.2.0` → *Publish*), or push a `v*` tag. Either way, CI builds
+`Slidewatch.exe` and attaches it to that release. On a public repository,
+GitHub-hosted Actions runners cost no minutes.
 
 ### Option B: build the exe yourself with uv (recommended)
 
