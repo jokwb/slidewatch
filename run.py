@@ -1,6 +1,6 @@
-"""Start Timekeeper: `python run.py [agenda.json]`. Also the PyInstaller entry point."""
+"""Start Slidewatch: `python run.py [agenda.json]`. Also the PyInstaller entry point."""
 
-from timekeeper.console import main
+from slidewatch.console import main
 
 if __name__ == "__main__":
     main()

@@ -3,9 +3,9 @@ import os
 import tempfile
 import unittest
 
-from timekeeper.model import (Config, Line, Display, default_config, load_config,
+from slidewatch.model import (Config, Line, Display, default_config, load_config,
                               save_config, TIMER, START_AUTO)
-from timekeeper.timefmt import parse_duration, format_mmss
+from slidewatch.timefmt import parse_duration, format_mmss
 
 
 class TimeFormatTests(unittest.TestCase):

@@ -313,7 +313,7 @@ class Overlay:
         self.win = tk.Toplevel(root)
         self.win.withdraw()
         self.win.overrideredirect(True)
-        self.win.title("Timekeeper overlay")
+        self.win.title("Slidewatch overlay")
         self.transparent = False
         bg = TRANSPARENT_KEY
         try:

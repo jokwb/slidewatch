@@ -1,7 +1,7 @@
 import unittest
 
-from timekeeper.engine import Engine, NORMAL, WARN, CRITICAL, OVERTIME
-from timekeeper.model import (Config, Line, COUNTDOWN, TIMER, START_AUTO, START_MANUAL,
+from slidewatch.engine import Engine, NORMAL, WARN, CRITICAL, OVERTIME
+from slidewatch.model import (Config, Line, COUNTDOWN, TIMER, START_AUTO, START_MANUAL,
                               BANK_SHOW, BANK_NEXT, BANK_SHORTEN)
 
 

@@ -15,13 +15,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 # keep the user's real session untouched
-_home = tempfile.mkdtemp(prefix="timekeeper-smoke-")
+_home = tempfile.mkdtemp(prefix="slidewatch-smoke-")
 os.environ["APPDATA"] = _home
 os.environ["HOME"] = _home
 
-from timekeeper import winapi  # noqa: E402
-from timekeeper.console import App  # noqa: E402
-from timekeeper.overlay import TRANSPARENT_KEY  # noqa: E402
+from slidewatch import winapi  # noqa: E402
+from slidewatch.console import App  # noqa: E402
+from slidewatch.overlay import TRANSPARENT_KEY  # noqa: E402
 
 errors = []
 shots_dir = sys.argv[1] if len(sys.argv) > 1 else None
@@ -73,8 +73,8 @@ def shot(app, name):
 def write_offscreen_session():
     """A session saved on a screen that is gone: the console must still show."""
     import json
-    from timekeeper.console import app_data_dir
-    from timekeeper.model import default_config
+    from slidewatch.console import app_data_dir
+    from slidewatch.model import default_config
     data = default_config().to_json()
     data["console"] = {"file": None, "dirty": False, "geometry": "900x820+-6000+4000"}
     with open(os.path.join(app_data_dir(), "session.json"), "w", encoding="utf-8") as fh:
@@ -132,7 +132,7 @@ def main():
 
     def step4():
         shot(app, "3-overtime")
-        from timekeeper import powerpoint
+        from slidewatch import powerpoint
         print("powerpoint available:", powerpoint.AVAILABLE, "status:", app.ppt.status)
         if sys.platform == "win32" and os.environ.get("EXPECT_PYWIN32"):
             if not powerpoint.AVAILABLE:

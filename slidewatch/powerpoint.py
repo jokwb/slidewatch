@@ -7,9 +7,9 @@ slide changes on :attr:`PowerPointWatcher.events` as tuples:
     ("end",)                       slideshow closed
     ("status", text)               human-readable state for the console
 
-Polling (instead of COM event sinks) keeps PowerPoint and Timekeeper fully
+Polling (instead of COM event sinks) keeps PowerPoint and Slidewatch fully
 decoupled: nothing breaks if PowerPoint is started, closed or restarted
-while Timekeeper runs, and a busy PowerPoint never freezes the console.
+while Slidewatch runs, and a busy PowerPoint never freezes the console.
 """
 
 import queue
@@ -28,7 +28,7 @@ except ImportError:
 UNAVAILABLE_REASON = (
     "" if AVAILABLE else
     "Slide triggers need Windows and the pywin32 package "
-    "(included in Timekeeper.exe; from source: pip install pywin32).")
+    "(included in Slidewatch.exe; from source: pip install pywin32).")
 
 
 def _notes_text(slide):

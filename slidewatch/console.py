@@ -50,9 +50,33 @@ def app_data_dir():
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
         path = os.path.join(base, APP_NAME)
     else:
-        path = os.path.join(os.path.expanduser("~"), ".config", "timekeeper")
+        path = os.path.join(os.path.expanduser("~"), ".config", "slidewatch")
     os.makedirs(path, exist_ok=True)
+    _migrate_old_session(path)
     return path
+
+
+def _migrate_old_session(path):
+    """Slidewatch used to be called Timekeeper: keep the user's last session."""
+    new = os.path.join(path, "session.json")
+    if os.path.exists(new):
+        return
+    if sys.platform == "win32":
+        old_dir = os.path.join(os.path.dirname(path), "Timekeeper")
+    else:
+        old_dir = os.path.join(os.path.dirname(path), "timekeeper")
+    old = os.path.join(old_dir, "session.json")
+    if os.path.exists(old):
+        try:
+            import shutil
+            shutil.copyfile(old, new)
+        except OSError:
+            pass
+
+
+def asset_path(name):
+    """Files in slidewatch/assets, from source and from the PyInstaller exe."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", name)
 
 
 class Tooltip:
@@ -107,9 +131,11 @@ class Swatch(tk.Label):
 class App:
     def __init__(self, path=None):
         winapi.set_dpi_aware()
+        winapi.set_app_id("Slidewatch.Slidewatch")   # own taskbar icon/group
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.title(APP_NAME)
+        self._set_icon()
         self._pick_theme()
         self.data_dir = app_data_dir()
         self.session_path = os.path.join(self.data_dir, "session.json")
@@ -150,6 +176,16 @@ class App:
         self._tick()
 
     # ================================================================ setup
+    def _set_icon(self):
+        try:
+            if sys.platform == "win32":
+                self.root.iconbitmap(default=asset_path("slidewatch.ico"))
+            else:
+                self._icon_image = tk.PhotoImage(file=asset_path("slidewatch.png"))
+                self.root.iconphoto(True, self._icon_image)
+        except (tk.TclError, OSError):
+            pass    # an icon is nice to have, never a reason not to start
+
     def _pick_theme(self):
         style = ttk.Style(self.root)
         for theme in ("vista", "winnative", "clam"):
@@ -1357,7 +1393,7 @@ class App:
         if not self._confirm_discard():
             return
         path = filedialog.askopenfilename(parent=self.root, title="Open agenda",
-                                          filetypes=[("Timekeeper JSON", "*.json"),
+                                          filetypes=[("Slidewatch JSON", "*.json"),
                                                      ("All files", "*.*")])
         if path:
             self.open_path(path)
@@ -1374,7 +1410,7 @@ class App:
 
     def append_file(self):
         path = filedialog.askopenfilename(parent=self.root, title="Append lines from",
-                                          filetypes=[("Timekeeper JSON", "*.json"),
+                                          filetypes=[("Slidewatch JSON", "*.json"),
                                                      ("All files", "*.*")])
         if not path:
             return
@@ -1409,7 +1445,7 @@ class App:
         path = filedialog.asksaveasfilename(parent=self.root, title="Save agenda as",
                                             defaultextension=".json",
                                             initialfile=initial + ".json",
-                                            filetypes=[("Timekeeper JSON", "*.json")])
+                                            filetypes=[("Slidewatch JSON", "*.json")])
         if not path:
             return False
         self.path = path

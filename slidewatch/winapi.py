@@ -109,6 +109,17 @@ def set_dpi_aware():
             pass
 
 
+def set_app_id(app_id):
+    """Group the windows under Slidewatch's own taskbar icon instead of
+    python.exe's when running from source."""
+    if not IS_WINDOWS:
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(str(app_id))
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------- monitors
 class Monitor:
     def __init__(self, x, y, width, height, primary=False, name="", work=None):
